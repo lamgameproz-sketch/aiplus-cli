@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aiplus-cli"
+version = "1.0.0"
+description = "AIPlus CLI - trợ lý lập trình AI trong terminal (giống OpenCode CLI), dùng AI tiếng Việt qua Hugging Face Space lamgamepro1/CodeGo"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "AIPlus CLI contributors" }]
+keywords = ["cli", "ai", "coding-assistant", "agent", "gradio", "huggingface", "opencode"]
+dependencies = [
+  "gradio_client>=2.0.0",
+  "rich>=13.0",
+  "prompt_toolkit>=3.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+aiplus = "aiplus.cli:main"
+
+[project.urls]
+# Đổi OWNER thành username GitHub của bạn sau khi push repo lên GitHub.
+Homepage = "https://github.com/OWNER/aiplus-cli"
+Repository = "https://github.com/OWNER/aiplus-cli"
+
+[tool.setuptools]
+packages = ["aiplus"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
