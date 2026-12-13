@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -84,22 +85,49 @@ def normalize_models(result: Any) -> list[str]:
     return out
 
 
+_THINK_BLOCK_RE = re.compile(
+    r"<(think|thinking|throw|reasoning|scratchpad|analysis|reflection|internal)\b[^>]*>.*?</\1\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_THINK_TAG_RE = re.compile(
+    r"</?(?:think|thinking|throw|reasoning|scratchpad|analysis|reflection|internal)\b[^>]*>",
+    re.IGNORECASE,
+)
+
+
+def clean_reply(text: str) -> str:
+    """Bỏ phần thừa model tự xuất ra trước câu trả lời thật.
+
+    Model hay bọc suy luận nội bộ trong <think>...</think> (hoặc biến thể <throw>...)
+    rồi CLI in nguyên ra màn hình; hàm này gỡ hết các khối đó + mọi thẻ sót lại, gộp
+    dòng trống thừa và cắt khoảng trắng/dấu câu lạc đầu câu. Nội dung mã nguồn giữ
+    nguyên (chỉ gộp tối đa 2 dòng trống liên tiếp).
+    """
+    cleaned = _THINK_BLOCK_RE.sub("", str(text))
+    cleaned = _THINK_TAG_RE.sub("", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    cleaned = cleaned.strip()
+    if cleaned.startswith(","):  # model hay sót dấu phẩy lạc đầu câu chào
+        cleaned = cleaned[1:].lstrip()
+    return cleaned.strip()
+
+
 def normalize_reply(result: Any) -> str:
-    """Chuẩn hoá kết quả /chat (str | dict | list/tuple) thành một chuỗi."""
+    """Chuẩn hoá kết quả /chat (str | dict | list/tuple) thành một chuỗi sạch."""
     if result is None:
         return ""
     if isinstance(result, str):
-        return result
+        return clean_reply(result)
     if isinstance(result, dict):
         for key in ("text", "response", "content", "message", "output", "reply", "value"):
             value = result.get(key)
             if isinstance(value, str) and value.strip():
-                return value
+                return clean_reply(value)
         return json.dumps(result, ensure_ascii=False)
     if isinstance(result, (list, tuple)):
         parts = [normalize_reply(item) for item in result]
-        return "\n".join(part for part in parts if part)
-    return str(result)
+        return clean_reply("\n".join(part for part in parts if part))
+    return clean_reply(str(result))
 
 
 def _is_mock() -> bool:

@@ -26,6 +26,35 @@ def language_for(path: Path) -> str:
     return LANG_BY_SUFFIX.get(path.suffix.lower(), "text")
 
 
+# Dấu hiệu của việc lập trình thật: có các từ này thì KHÔNG coi là câu hỏi thường.
+_CODE_TASK_HINTS = (
+    "code", "mã nguồn", "hàm", "function", "lớp", "class", "sửa", "fix", "lỗi", "bug",
+    "viết chương trình", "tạo file", "tạo tệp", "python", "typescript", "javascript",
+    "java ", "c++", "html", "css", "sql", "api", "file", "tệp", "dự án", "project",
+    "git", "npm", "pip", "terminal", "shell", "lệnh", "database", "cơ sở dữ liệu",
+)
+
+
+def is_simple_question(text: str) -> bool:
+    """True với câu chào hỏi/toán/hỏi đáp thường ngắn -> gửi nguyên văn, không gói ngữ cảnh lập trình.
+
+    Trước đây mọi câu (kể cả "xin chào", "1+1=?") đều bị gói vào khung
+    "### NGỮ CẢNH TỆP / ### YÊU CẦU HIỆN TẠI" khiến model vào vai viết mã cho cả câu thường.
+    """
+    stripped = str(text or "").strip()
+    if not stripped or len(stripped) > 160:
+        return False
+    low = stripped.lower()
+    if any(hint in low for hint in _CODE_TASK_HINTS):
+        return False
+    if "```" in stripped:
+        return False
+    # Đường dẫn tệp/thư mục kiểu src/app.py hay C:\\... cũng là việc lập trình.
+    if "/" in stripped or "\\" in stripped:
+        return False
+    return True
+
+
 def matches_ignore(rel: str, name: str, rules: Iterable[str]) -> bool:
     rel_posix = rel.replace("\\", "/")
     for rule in rules:

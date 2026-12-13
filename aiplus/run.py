@@ -7,9 +7,11 @@ import sys
 from pathlib import Path
 from typing import Any, Iterable
 
+from aiplus import config as config_mod
 from aiplus import patch as patch_mod, ui
 from aiplus.backend import BackendError, AIPlusBackend
-from aiplus.context import ContextBuilder
+from aiplus.context import ContextBuilder, is_simple_question
+from aiplus.prompts import system_prompt as default_system_prompt
 
 
 def run_once(
@@ -46,8 +48,13 @@ def run_once(
     for line in bundle.skipped_lines():
         if not json_out:
             print(ui.warn(line), file=sys.stderr)
-    built = builder.build_text(text, history=[], files=bundle.files)
+    if not bundle.files and is_simple_question(text):
+        built = text  # câu thường: gửi nguyên văn, không gói khung lập trình
+    else:
+        built = builder.build_text(text, history=[], files=bundle.files)
     extra = system_prompt if system_prompt is not None else str(cfg.get("system_prompt") or "")
+    if system_prompt is None and config_mod.is_stale_default_prompt(extra):
+        extra = default_system_prompt(str(cfg.get("language") or "vi"))
     if extra_instruction:
         extra = (extra + "\n\n" + extra_instruction).strip()
 

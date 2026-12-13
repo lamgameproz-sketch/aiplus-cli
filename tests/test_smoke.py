@@ -48,6 +48,51 @@ def test_backend_mock_offline(tmp_path, monkeypatch):
     assert "AIPLUS_MOCK" in reply
 
 
+def test_clean_reply_bo_think_va_dong_thua():
+    from aiplus.backend import clean_reply
+
+    raw = "<think>\nsuy luan noi bo khong duoc in ra\n</think>\n\n1 + 1 = 2.\n\n\n\nHet."
+    assert clean_reply(raw) == "1 + 1 = 2.\n\nHet."
+    # Dung mau output that Space da tra khi hoi "1+1=?": the <throw> la bien the cua <think>.
+    raw_throw = "<throw>\n1 + 1 = 2\n</throw>\n\nThe answer is 2."
+    assert clean_reply(raw_throw) == "The answer is 2."
+    assert clean_reply(",Thank you for the greeting.") == "Thank you for the greeting."
+    # Giua code van giu nguyen noi dung (chi bo the think nam ngoai).
+    raw2 = "Day la code:\n\n```python\nprint('hi')\n```"
+    assert "print('hi')" in clean_reply(raw2)
+
+
+def test_cau_thuong_khong_bi_ep_viet_code():
+    from aiplus.context import is_simple_question
+
+    assert is_simple_question("xin chào")
+    assert is_simple_question("1+1=?")
+    assert not is_simple_question("Viết hàm debounce bằng TypeScript")
+    assert not is_simple_question("sửa lỗi file src/app.py")
+    assert not is_simple_question("tạo project mới bằng python")
+
+
+def test_config_tu_nang_cap_prompt_cu(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("AIPLUS_HOME", str(tmp_path / "aiplus-home"))
+    home_dir = tmp_path / "aiplus-home"
+    home_dir.mkdir(parents=True)
+    old_prompt = (
+        "Bạn là AIPlus, trợ lý lập trình chuyên nghiệp chạy trong terminal.\n"
+        "Luôn trả lời bằng tiếng Việt trừ khi người dùng yêu cầu ngôn ngữ khác.\n"
+        "2. Mọi đoạn mã phải nằm trong khối ``` kèm đúng ngôn ngữ."
+    )
+    (home_dir / "config.json").write_text(
+        json.dumps({"version": 1, "system_prompt": old_prompt}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    cfg = config_mod.load()
+    assert cfg["version"] == 2
+    assert "TUYỆT ĐỐI không viết mã nguồn" in cfg["system_prompt"]
+    assert not config_mod.is_stale_default_prompt(cfg["system_prompt"])
+
+
 def test_parser_co_du_lenh_chinh():
     from aiplus.cli import build_parser
 

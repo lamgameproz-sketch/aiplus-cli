@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from aiplus import __version__, config as config_mod, patch as patch_mod, tools as tools_mod, ui
 from aiplus.backend import BackendError, AIPlusBackend
-from aiplus.context import ContextBuilder
+from aiplus.context import ContextBuilder, is_simple_question
 from aiplus.prompts import SUMMARY_PROMPT, system_prompt as default_system_prompt
 from aiplus.session import Session, SessionStore, export_markdown
 from aiplus.util import estimate_tokens, home, human_bytes, safe_rel
@@ -63,10 +63,13 @@ SLASH_COMMANDS: dict[str, str] = {
 }
 
 MODE_INSTRUCTIONS = {
-    "build": "",
+    "build": ("\n\n[CHẾ ĐỘ BUILD] Chỉ viết/sửa mã khi yêu cầu thật sự là việc lập trình; "
+              "câu chào hỏi/toán/hỏi thường vẫn trả lời thường như system prompt chỉ dẫn, "
+              "không tự biến thành bài lập trình."),
     "plan": ("\n\n[CHẾ ĐỘ PLAN] Chỉ lập kế hoạch đánh số chi tiết từng bước, "
              "KHÔNG sửa/tạo tệp, không khẳng định đã sửa. Cuối cùng nêu cách kiểm tra."),
-    "ask": "",
+    "ask": ("\n\n[CHẾ ĐỘ ASK] Chỉ hỏi đáp thuần: không đề xuất ghi tệp, không viết mã "
+            "trừ khi người dùng trực tiếp yêu cầu mã."),
 }
 
 
@@ -123,6 +126,9 @@ class ChatREPL:
     def _extra(self, mode: str | None = None) -> str:
         mode = mode or self.mode
         system = str(self.cfg.get("system_prompt") or default_system_prompt(str(self.cfg.get("language") or "vi")))
+        if config_mod.is_stale_default_prompt(system):
+            # Phiên cũ lưu prompt mặc định v1 (ép viết code mọi câu) -> tự thay bằng prompt mới.
+            system = default_system_prompt(str(self.cfg.get("language") or "vi"))
         parts = [system]
         if str(self.cfg.get("extra_instruction") or "").strip():
             parts.append(f"YÊU CẦU BỔ SUNG CỦA NGƯỜI DÙNG:\n{self.cfg['extra_instruction']}")
@@ -133,6 +139,10 @@ class ChatREPL:
     def _build_request_text(self, text: str) -> tuple[str, list[Path], list[str]]:
         builder = self._builder()
         if self.mode == "ask":
+            return text, [], []
+        if not self.context_files and is_simple_question(text):
+            # Câu chào/toán/hỏi thường: gửi nguyên văn, không gói khung lập trình
+            # (tránh model tự viết mã + phân tích kiến trúc cho câu không cần mã).
             return text, [], []
         bundle_files = list(self.context_files)
         skipped: list[str] = []
@@ -176,9 +186,6 @@ class ChatREPL:
         if blocks and self.mode == "build":
             print(ui.dim(f"💡 Phát hiện {len(blocks)} khối mã có đường dẫn tệp. "
                          "Gõ /diff để xem, /apply để ghi sau khi xác nhận."))
-        chars, tokens = self._builder().estimate(built)
-        print(ui.dim(f"Ngữ cảnh: {chars:,} ký tự (~{tokens:,} token) · "
-                     f"Chế độ: {self.mode} · Model: {model} · Phiên: {self.session.name}"))
         return reply
 
     # -- các lệnh slash ------------------------------------------------------ #
