@@ -1,6 +1,6 @@
 """AIPlus CLI — trợ lý lập trình trong terminal (backend: HF Space lamgamepro1/CodeGo)."""
 
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 __app_name__ = "aiplus"
 __author__ = "AIPlus CLI contributors"
 

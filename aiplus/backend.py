@@ -112,9 +112,13 @@ def reply_looks_junk(reply: str, request_text: str) -> bool:
     "xin chào", "1+1=?").
     """
     outside_code = re.sub(r"```.*?```", "", str(reply), flags=re.DOTALL)
-    tags = re.findall(r"<\s*/?\s*([a-zA-Z][a-zA-Z0-9_-]*)\b", outside_code)
-    if any(tag.lower() not in _HTML_OK_TAGS for tag in tags):
-        return True
+    # Moi khoi <...> la (ke ca the tieng Viet co dau/khoang trang kieu "<thuôc cài đặt>")
+    # ma token dau tien khong thuoc HTML thuong dung deu tinh la dinh dang rac.
+    for inner in re.findall(r"<([^<>\n]{1,60})>", outside_code):
+        token = re.split(r"[\s/>]+", inner.strip().lstrip("/"))[0].strip().lower()
+        token = token.strip(".,:;!?\"'")
+        if token and not token[0].isdigit() and token not in _HTML_OK_TAGS:
+            return True
     try:
         from aiplus.context import is_simple_question
     except Exception:  # noqa: BLE001
@@ -123,7 +127,7 @@ def reply_looks_junk(reply: str, request_text: str) -> bool:
         if "```" in str(reply):
             return True
         low = str(reply).lower()
-        if "kiến trúc" in low and len(str(reply)) > 200:
+        if "kiến trúc" in low or "mã nguồn chuẩn xác" in low:
             return True
     return False
 

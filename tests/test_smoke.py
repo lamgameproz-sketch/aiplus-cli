@@ -83,6 +83,22 @@ def test_chat_tu_goi_lai_khi_reply_rac(tmp_path, monkeypatch):
     assert calls["n"] == 2  # lan 1 ra rac -> tu goi lai 1 lan sach
 
 
+def test_nhan_dien_reply_rac_kieu_moi():
+    from aiplus.backend import reply_looks_junk
+
+    # Mau that Space vua tra: the tieng Viet la + van phong kien truc khong lien quan.
+    junk = (
+        "<thuôc cài đặt>: Don't ask questions beyond the ones I've received.\n\n"
+        "Bạn là AIPlus CLI, tư duy: Chào hỏi. Luôn phân tích kiến trúc và hiệu năng."
+    )
+    assert reply_looks_junk(junk, "1+1=?")
+    assert reply_looks_junk("<thuôc cài đặt>: xin chào", "xin chào")
+    # Cau tra loi sach khong bi bao rac oan: toan thuong, HTML thuong, so sanh <.
+    assert not reply_looks_junk("1 + 1 = 2.", "1+1=?")
+    assert not reply_looks_junk("Xin chào! Mình là AIPlus CLI.", "xin chào")
+    assert not reply_looks_junk("Giá trị nhỏ hơn 5 là đúng.", "5 lớn hơn mấy?")
+
+
 def test_cau_thuong_khong_bi_ep_viet_code():
     from aiplus.context import is_simple_question
 
