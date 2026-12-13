@@ -119,6 +119,23 @@ def reply_looks_junk(reply: str, request_text: str) -> bool:
         token = token.strip(".,:;!?\"'")
         if token and not token[0].isdigit() and token not in _HTML_OK_TAGS:
             return True
+    # Câu chào hỏi mà câu trả lời không có dấu hiệu chào/giúp đỡ nào -> model nói nhảm
+    # (mẫu thật đã gặp: hỏi "xin chào" -> "bó bó, đừng chướng bụng.").
+    req_low = str(request_text).lower()
+    _GREET_REQ = (
+        "xin chào", "chào bạn", "chào mừng", "hello", "hey", "alo",
+        "good morning", "good afternoon", "good evening",
+    )
+    if any(g in req_low for g in _GREET_REQ) or req_low.strip() in {"hi", "hi!", "hi.", "chào"}:
+        rep_low = str(reply).lower()
+        _GREET_OK_WORDS = (
+            "chào", "giúp", "aiplus", "codego", "assist", "how can i",
+            "rất vui", "vui được gặp", "kính chào",
+        )
+        if not any(w in rep_low for w in _GREET_OK_WORDS) and not re.search(
+            r"\b(hi|hello|hey|alo)\b", rep_low
+        ):
+            return True
     try:
         from aiplus.context import is_simple_question
     except Exception:  # noqa: BLE001
@@ -376,9 +393,13 @@ class AIPlusBackend:
                 "người dùng trực tiếp yêu cầu mã."
             ).strip()
 
+            # Lượt gọi lại dùng temperature thấp (<= 0.2) cho bớt ngẫu hứng sinh rác,
+            # các tham số còn lại giữ nguyên đúng lệnh gốc.
+            retry_temperature = min(float(temperature), 0.2)
+
             def _predict_retry(client: Any) -> Any:
                 return client.predict(
-                    value, model, reinforced, temperature, top_p,
+                    value, model, reinforced, retry_temperature, top_p,
                     repetition_penalty, show_stats, api_name="/chat",
                 )
 

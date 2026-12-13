@@ -67,11 +67,12 @@ def test_chat_tu_goi_lai_khi_reply_rac(tmp_path, monkeypatch):
     monkeypatch.setenv("AIPLUS_HOME", str(tmp_path / "aiplus-home"))
     junk = "<themargin>Chào hỏi,</themargin>\n\n1. Kiểm soát kiến trúc " + ("x" * 220)
     fake_replies = iter([junk, "1 + 1 = 2."])
-    calls = {"n": 0}
+    calls = {"n": 0, "temps": []}
 
     class FakeClient:
         def predict(self, *args, **kwargs):
             calls["n"] += 1
+            calls["temps"].append(args[3] if len(args) > 3 else None)
             return next(fake_replies)
 
     backend = AIPlusBackend(
@@ -81,6 +82,7 @@ def test_chat_tu_goi_lai_khi_reply_rac(tmp_path, monkeypatch):
     )
     assert backend.chat("1+1=?", extra="prompt goc") == "1 + 1 = 2."
     assert calls["n"] == 2  # lan 1 ra rac -> tu goi lai 1 lan sach
+    assert calls["temps"][0] == 0.7 and calls["temps"][1] <= 0.2  # luot goi lai giam ngau hung
 
 
 def test_nhan_dien_reply_rac_kieu_moi():
@@ -93,6 +95,8 @@ def test_nhan_dien_reply_rac_kieu_moi():
     )
     assert reply_looks_junk(junk, "1+1=?")
     assert reply_looks_junk("<thuôc cài đặt>: xin chào", "xin chào")
+    # Mau that vua gap: hoi "xin chào" ma model tra nham khong lien quan.
+    assert reply_looks_junk("bó bó, đừng chướng bụng.", "xin chào")
     # Cau tra loi sach khong bi bao rac oan: toan thuong, HTML thuong, so sanh <.
     assert not reply_looks_junk("1 + 1 = 2.", "1+1=?")
     assert not reply_looks_junk("Xin chào! Mình là AIPlus CLI.", "xin chào")
