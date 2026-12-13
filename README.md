@@ -23,8 +23,7 @@ reply = client.predict(
 print(reply)
 ```
 
-> Trong repo này, `OWNER` trong các lệnh tải bên dưới là **username GitHub của người đăng repo**.
-> Đây là repo nguồn mở MIT — bạn fork/push lên GitHub của mình rồi thay `OWNER` bằng username của bạn.
+> Repo chính thức: <https://github.com/lamgameproz-sketch/aiplus-cli> (MIT — fork thoải mái).
 
 ---
 
@@ -35,21 +34,21 @@ print(reply)
 Windows (PowerShell):
 
 ```powershell
-python -m pip install "aiplus-cli @ git+https://github.com/OWNER/aiplus-cli.git"
+python -m pip install "aiplus-cli @ git+https://github.com/lamgameproz-sketch/aiplus-cli.git"
 aiplus --version
 ```
 
 Linux / macOS:
 
 ```bash
-python3 -m pip install "aiplus-cli @ git+https://github.com/OWNER/aiplus-cli.git"
+python3 -m pip install "aiplus-cli @ git+https://github.com/lamgameproz-sketch/aiplus-cli.git"
 aiplus --version
 ```
 
 ### Cách 2 — Clone repo về máy rồi cài (để sửa code tiếp)
 
 ```powershell
-git clone https://github.com/OWNER/aiplus-cli.git
+git clone https://github.com/lamgameproz-sketch/aiplus-cli.git
 cd aiplus-cli
 python -m pip install -e .
 aiplus
@@ -59,7 +58,7 @@ Linux / macOS thay `python` bằng `python3`.
 
 ### Cách 3 — Tải ZIP từ GitHub rồi cài
 
-Tải file ZIP tại: <https://github.com/OWNER/aiplus-cli/archive/refs/heads/main.zip>
+Tải file ZIP tại: <https://github.com/lamgameproz-sketch/aiplus-cli/archive/refs/heads/main.zip>
 
 Rồi giải nén và chạy:
 
@@ -74,13 +73,13 @@ aiplus
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/OWNER/aiplus-cli/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/lamgameproz-sketch/aiplus-cli/main/install.ps1 | iex
 ```
 
 Linux / macOS:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/OWNER/aiplus-cli/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/lamgameproz-sketch/aiplus-cli/main/install.sh | bash
 ```
 
 Yêu cầu: Python **>= 3.10** và `git` (chỉ cần cho Cách 1–2). Các thư viện `gradio_client`, `rich`,
@@ -150,7 +149,7 @@ Test offline không gọi mạng: đặt `AIPLUS_MOCK=1` rồi chạy `aiplus ru
 ## Cho người phát triển
 
 ```powershell
-git clone https://github.com/OWNER/aiplus-cli.git
+git clone https://github.com/lamgameproz-sketch/aiplus-cli.git
 cd aiplus-cli
 python -m venv .venv
 .venv\Scripts\Activate.ps1
@@ -167,8 +166,8 @@ gh auth login                                   # đăng nhập GitHub 1 lần
 gh repo create aiplus-cli --public --source=. --push
 ```
 
-Sau đó thay chữ `OWNER` trong README và `pyproject.toml` bằng username GitHub của bạn là
-mọi lệnh tải ở trên dùng được ngay.
+Repo đã gắn sẵn username `lamgameproz-sketch` trong README, `pyproject.toml` và script cài đặt,
+nên mọi lệnh tải ở trên dùng được ngay sau khi push.
 
 ## Cấu trúc thư mục
 

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # AIPlus CLI - script cai dat 1 lenh (Linux / macOS)
 # Cach dung sau khi repo da nam tren GitHub cua ban:
-#   curl -fsSL https://raw.githubusercontent.com/OWNER/aiplus-cli/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/lamgameproz-sketch/aiplus-cli/main/install.sh | bash
 # Hoac tai file nay ve va chay:
 #   bash install.sh
 #   REPO_URL=https://github.com/USERNAME/aiplus-cli.git bash install.sh
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-https://github.com/OWNER/aiplus-cli.git}"
+REPO_URL="${REPO_URL:-https://github.com/lamgameproz-sketch/aiplus-cli.git}"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/aiplus-cli}"
 
 command -v git >/dev/null 2>&1 || { echo "[LOI] Khong tim thay 'git'. Hay cai Git truoc." >&2; exit 1; }

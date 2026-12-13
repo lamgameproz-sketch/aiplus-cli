@@ -24,9 +24,8 @@ dev = ["pytest>=8.0"]
 aiplus = "aiplus.cli:main"
 
 [project.urls]
-# Đổi OWNER thành username GitHub của bạn sau khi push repo lên GitHub.
-Homepage = "https://github.com/OWNER/aiplus-cli"
-Repository = "https://github.com/OWNER/aiplus-cli"
+Homepage = "https://github.com/lamgameproz-sketch/aiplus-cli"
+Repository = "https://github.com/lamgameproz-sketch/aiplus-cli"
 
 [tool.setuptools]
 packages = ["aiplus"]

@@ -1,11 +1,11 @@
 # AIPlus CLI - script cai dat 1 lenh (Windows PowerShell)
 # Cach dung sau khi repo da nam tren GitHub cua ban:
-#   irm https://raw.githubusercontent.com/OWNER/aiplus-cli/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/lamgameproz-sketch/aiplus-cli/main/install.ps1 | iex
 # Hoac tai file nay ve va chay:
 #   .\install.ps1
 #   .\install.ps1 -RepoUrl https://github.com/USERNAME/aiplus-cli.git
 param(
-    [string]$RepoUrl = "https://github.com/OWNER/aiplus-cli.git",
+    [string]$RepoUrl = "https://github.com/lamgameproz-sketch/aiplus-cli.git",
     [string]$InstallDir = "$HOME\aiplus-cli"
 )
 
