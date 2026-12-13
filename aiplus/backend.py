@@ -86,13 +86,46 @@ def normalize_models(result: Any) -> list[str]:
 
 
 _THINK_BLOCK_RE = re.compile(
-    r"<(think|thinking|throw|reasoning|scratchpad|analysis|reflection|internal)\b[^>]*>.*?</\1\s*>",
+    r"<(think|thinking|thought|throw|reasoning|scratchpad|analysis|reflection|internal)\b[^>]*>.*?</\1\s*>",
     re.IGNORECASE | re.DOTALL,
 )
 _THINK_TAG_RE = re.compile(
-    r"</?(?:think|thinking|throw|reasoning|scratchpad|analysis|reflection|internal)\b[^>]*>",
+    r"</?(?:think|thinking|thought|throw|reasoning|scratchpad|analysis|reflection|internal)\b[^>]*>",
     re.IGNORECASE,
 )
+
+# Thẻ HTML đời thường được phép xuất hiện trong câu trả lời; thẻ lạ ngoài danh sách này
+# (kiểu <themargin>, <thought>...) là dấu hiệu model sinh rác định dạng.
+_HTML_OK_TAGS = {
+    "a", "b", "blockquote", "br", "code", "dd", "details", "div", "dl", "dt", "em",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li", "ol", "p", "pre",
+    "small", "span", "strong", "sub", "summary", "sup", "table", "tbody", "td",
+    "tfoot", "th", "thead", "tr", "u", "ul",
+}
+
+
+def reply_looks_junk(reply: str, request_text: str) -> bool:
+    """Đoán câu trả lời bị lỗi định dạng/lạc đề để gọi lại 1 lần có nhắc nhở mạnh hơn.
+
+    Junk = chứa thẻ XML lạ ngoài khối mã, hoặc câu hỏi thường mà trả mã nguồn /
+    mở đầu phân tích kiến trúc dài (đúng kiểu lỗi model hay gặp với các câu như
+    "xin chào", "1+1=?").
+    """
+    outside_code = re.sub(r"```.*?```", "", str(reply), flags=re.DOTALL)
+    tags = re.findall(r"<\s*/?\s*([a-zA-Z][a-zA-Z0-9_-]*)\b", outside_code)
+    if any(tag.lower() not in _HTML_OK_TAGS for tag in tags):
+        return True
+    try:
+        from aiplus.context import is_simple_question
+    except Exception:  # noqa: BLE001
+        return False
+    if is_simple_question(str(request_text)):
+        if "```" in str(reply):
+            return True
+        low = str(reply).lower()
+        if "kiến trúc" in low and len(str(reply)) > 200:
+            return True
+    return False
 
 
 def clean_reply(text: str) -> str:
@@ -327,6 +360,30 @@ class AIPlusBackend:
             raise BackendError(
                 "Space trả về câu trả lời rỗng. Space có thể chưa nạp xong model — "
                 "hãy chờ ít phút rồi thử lại, hoặc đổi model bằng: aiplus models")
+        if reply_looks_junk(reply, text):
+            # Model sinh rác (thẻ lạ/lạc đề/viết code cho câu thường): gọi lại đúng 1 lần
+            # với nhắc nhở mạnh hơn thay vì in thẳng ra màn hình. Lượt 2 mà vẫn rác thì
+            # giữ lượt 1 (đã lọc think/throw) để không thay bằng một lượt rác khác.
+            reinforced = (
+                str(extra or "")
+                + "\n\n[LƯU Ý QUAN TRỌNG] Câu trả lời trước bị lỗi định dạng hoặc lạc đề. "
+                "Trả lời lại TRỰC TIẾP câu hỏi của người dùng bằng văn bản thường, ngắn gọn: "
+                "không thẻ XML, không phân tích kiến trúc, không viết mã nguồn trừ khi "
+                "người dùng trực tiếp yêu cầu mã."
+            ).strip()
+
+            def _predict_retry(client: Any) -> Any:
+                return client.predict(
+                    value, model, reinforced, temperature, top_p,
+                    repetition_penalty, show_stats, api_name="/chat",
+                )
+
+            try:
+                reply_retry = normalize_reply(self._call(_predict_retry))
+            except BackendError:
+                reply_retry = ""
+            if reply_retry.strip() and not reply_looks_junk(reply_retry, text):
+                reply = reply_retry
         return reply
 
 

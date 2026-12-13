@@ -57,9 +57,30 @@ def test_clean_reply_bo_think_va_dong_thua():
     raw_throw = "<throw>\n1 + 1 = 2\n</throw>\n\nThe answer is 2."
     assert clean_reply(raw_throw) == "The answer is 2."
     assert clean_reply(",Thank you for the greeting.") == "Thank you for the greeting."
+    assert clean_reply("<thought>nhap nham</thought>1 + 1 = 2.") == "1 + 1 = 2."
     # Giua code van giu nguyen noi dung (chi bo the think nam ngoai).
     raw2 = "Day la code:\n\n```python\nprint('hi')\n```"
     assert "print('hi')" in clean_reply(raw2)
+
+
+def test_chat_tu_goi_lai_khi_reply_rac(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIPLUS_HOME", str(tmp_path / "aiplus-home"))
+    junk = "<themargin>Chào hỏi,</themargin>\n\n1. Kiểm soát kiến trúc " + ("x" * 220)
+    fake_replies = iter([junk, "1 + 1 = 2."])
+    calls = {"n": 0}
+
+    class FakeClient:
+        def predict(self, *args, **kwargs):
+            calls["n"] += 1
+            return next(fake_replies)
+
+    backend = AIPlusBackend(
+        cfg=config_mod.load(),
+        client_factory=lambda space, token: FakeClient(),
+        mock=False,
+    )
+    assert backend.chat("1+1=?", extra="prompt goc") == "1 + 1 = 2."
+    assert calls["n"] == 2  # lan 1 ra rac -> tu goi lai 1 lan sach
 
 
 def test_cau_thuong_khong_bi_ep_viet_code():
