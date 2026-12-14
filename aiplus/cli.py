@@ -500,7 +500,8 @@ def cmd_chat(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
         from aiplus.server import ensure_service
         from aiplus.tui import run_tui
 
-        host, port = args.host, args.port
+        # `aiplus` trần không đi qua subparser chat nên Namespace không có --host/--port.
+        host, port = str(getattr(args, "host", "127.0.0.1")), int(getattr(args, "port", 4096))
         service = ensure_service(cfg, host=host, port=port)
         if service.get("ok", True):
             return run_tui(cfg, host=host, port=port, cwd=Path.cwd(), service=service)

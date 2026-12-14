@@ -86,6 +86,25 @@ def test_tui_helpers_render_ansi():
     assert trim_lines(long_text, max_lines=3).splitlines() == ["dòng 7", "dòng 8", "dòng 9"]
 
 
+def test_aiplus_tran_khong_loi_thieu_host(tmp_path, monkeypatch):
+    """`aiplus` trần (không subcommand) từng crash: Namespace thiếu .host/.port."""
+    from aiplus import cli, server, tui
+
+    monkeypatch.setenv("AIPLUS_HOME", str(tmp_path / "home"))
+    args = cli.build_parser().parse_args([])
+    monkeypatch.setattr(cli, "_should_use_tui", lambda _a: True)
+    monkeypatch.setattr(server, "ensure_service", lambda cfg, host, port: {"ok": True, "pid": 1})
+    captured = {}
+
+    def fake_run_tui(cfg, host="127.0.0.1", port=4096, cwd=None, service=None):
+        captured.update(host=host, port=port)
+        return 0
+
+    monkeypatch.setattr(tui, "run_tui", fake_run_tui)
+    assert cli.cmd_chat(args, config_mod.load()) == 0
+    assert captured == {"host": "127.0.0.1", "port": 4096}
+
+
 def test_should_use_tui_false_khi_khong_co_tty(monkeypatch):
     from aiplus.cli import _should_use_tui, build_parser
 
