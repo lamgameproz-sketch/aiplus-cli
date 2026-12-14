@@ -248,7 +248,7 @@ class AIPlusTUI:
         ])
 
     # -- vòng đời ứng dụng ------------------------------------------------ #
-    def _build_app(self) -> Any:
+    def _build_app(self, input: Any = None, output: Any = None) -> Any:
         from prompt_toolkit import Application
         from prompt_toolkit.buffer import Buffer
         from prompt_toolkit.completion import WordCompleter
@@ -365,7 +365,8 @@ class AIPlusTUI:
             full_screen=True,
             mouse_support=True,
             style=style,
-            refresh_interval=lambda: 0.12 if self.busy else None,
+            input=input,
+            output=output,
         )
         self._app = app
         return app
@@ -404,6 +405,8 @@ class AIPlusTUI:
             return
         self.busy = True
         self._cancel_requested = False
+        if self._app is not None:
+            self._app.refresh_interval = 0.12  # spinner quay khi đang chờ AI
         thread = threading.Thread(target=self._request_worker, args=(text,), daemon=True)
         thread.start()
 
@@ -420,6 +423,8 @@ class AIPlusTUI:
             error = f"Lỗi không xác định: {type(exc).__name__}: {exc}"
         finally:
             self.busy = False
+            if self._app is not None:
+                self._app.refresh_interval = None
         if error:
             self._add("error", rich_to_ansi(
                 self._styled(f"⚠ {error}", "bold #ef4444"), width=self._width()))
