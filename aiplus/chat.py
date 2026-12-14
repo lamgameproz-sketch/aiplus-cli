@@ -15,7 +15,7 @@ from typing import Any, Callable
 from aiplus import __version__, config as config_mod, patch as patch_mod, tools as tools_mod, ui
 from aiplus.backend import BackendError, AIPlusBackend
 from aiplus.context import ContextBuilder, is_simple_question
-from aiplus.prompts import SUMMARY_PROMPT, system_prompt as default_system_prompt
+from aiplus.prompts import SUMMARY_PROMPT, prompt_for, system_prompt as default_system_prompt
 from aiplus.session import Session, SessionStore, export_markdown
 from aiplus.util import estimate_tokens, home, human_bytes, safe_rel
 
@@ -156,12 +156,14 @@ class ChatREPL:
             return None
         built, files, _skipped = self._build_request_text(text)
         model = str(self.cfg.get("model") or "")
+        extra = prompt_for(text, str(self.cfg.get("language") or "vi")) if not files and \
+            is_simple_question(text) else self._extra()
         with ui.Spinner(f"Đang gửi tới Space lamgamepro1/CodeGo ({model}) — lần đầu Space ngủ có thể chờ 1–2 phút"):
             reply = self.backend.chat(
                 built,
                 files=[str(p) for p in files],
                 model=model or None,
-                extra=self._extra(),
+                extra=extra,
                 temperature=self.cfg.get("temperature"),
                 top_p=self.cfg.get("top_p"),
                 repetition_penalty=self.cfg.get("repetition_penalty"),

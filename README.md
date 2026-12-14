@@ -124,10 +124,12 @@ Chạy `aiplus` trong terminal thật sẽ:
 3. Câu trả lời hiện dần từng đoạn như streaming, có spinner trong lúc chờ Space.
 
 Phím tắt: `Enter` gửi · `Alt+Enter` xuống dòng · `Esc` huỷ lượt đang hiện · `Ctrl+L` xoá màn hình ·
-`Ctrl+C` xoá dòng đang gõ (2 lần khi trống để thoát) · `Ctrl+D` thoát · cuộn chuột trong khung chat.
+`Ctrl+Y` copy câu trả lời gần nhất · `Ctrl+P` bảng lệnh · `PageUp/PageDown` cuộn hội thoại ·
+`Ctrl+C` xoá dòng đang gõ (2 lần khi trống để thoát) · `Ctrl+D` thoát.
 
-Lệnh trong giao diện: `/help /exit /clear /new /model /models /mode build|plan|ask /stats /service
-/theme /cd /pwd /ls /open /export /sessions /doctor /version`.
+Lệnh trong giao diện: `/help /exit /clear /new /model /models /mode build|plan|ask /attach <tệp>
+/detach /copy /stats /service /theme /cd /pwd /ls /open /export /sessions /doctor /version`.
+`/attach` đính kèm ảnh hoặc tệp vào tin nhắn tiếp theo (Space nhận qua trường `files`).
 
 Quản lý service trực tiếp:
 

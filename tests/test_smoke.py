@@ -97,10 +97,21 @@ def test_nhan_dien_reply_rac_kieu_moi():
     assert reply_looks_junk("<thuôc cài đặt>: xin chào", "xin chào")
     # Mau that vua gap: hoi "xin chào" ma model tra nham khong lien quan.
     assert reply_looks_junk("bó bó, đừng chướng bụng.", "xin chào")
+    # Mau that: model nhai lai system prompt thay vi chao lai.
+    assert reply_looks_junk("Bạn là AIPlus CLI, trợ lý lập trình người Việt.", "xin chào")
     # Cau tra loi sach khong bi bao rac oan: toan thuong, HTML thuong, so sanh <.
     assert not reply_looks_junk("1 + 1 = 2.", "1+1=?")
     assert not reply_looks_junk("Xin chào! Mình là AIPlus CLI.", "xin chào")
     assert not reply_looks_junk("Giá trị nhỏ hơn 5 là đúng.", "5 lớn hơn mấy?")
+
+
+def test_prompt_ngan_cho_cau_thuong_va_day_du_cho_viec_code():
+    from aiplus.prompts import SHORT_PROMPT, prompt_for, system_prompt
+
+    assert prompt_for("xin chào") == SHORT_PROMPT
+    assert prompt_for("1+1=?") == SHORT_PROMPT
+    full = prompt_for("Viết hàm debounce bằng TypeScript")
+    assert full == system_prompt("vi") and len(full) > len(SHORT_PROMPT)
 
 
 def test_cau_thuong_khong_bi_ep_viet_code():

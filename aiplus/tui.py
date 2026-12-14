@@ -3,10 +3,15 @@
 Luồng khởi chạy của `aiplus` (khi chạy trong terminal thật):
 
     1. Khởi động background service (aiplus.server) ở 127.0.0.1:4096 nếu chưa có.
-    2. Mở giao diện fullscreen: khung hội thoại cuộn được, thanh trạng thái,
-       ô nhập lệnh có gợi ý lệnh "/" và lịch sử bấm mũi tên.
-    3. Mọi lượt chat gửi qua service (1 kết nối AI duy nhất), câu trả lời hiện
-       dần từng đoạn rồi được render Markdown có màu cú pháp.
+    2. Mở giao diện fullscreen nền đen: logo lớn khi chưa có gì, khung hội thoại
+       cuộn được, ô nhập có khung viền, thanh trạng thái kiểu OpenCode,
+       bảng lệnh Ctrl+P, gợi ý lệnh "/" và lịch sử mũi tên lên/xuống.
+    3. Mọi lượt chat gửi qua service (1 kết nối AI duy nhất), có spinner "đang
+       suy nghĩ" luôn vẽ lại, câu trả lời hiện dần rồi render Markdown có màu.
+
+Phím: Enter gửi · Alt+Enter xuống dòng · Esc huỷ · Ctrl+L xoá màn hình ·
+Ctrl+Y copy câu trả lời gần nhất · Ctrl+P bảng lệnh · PageUp/PageDown cuộn ·
+Ctrl+C 2 lần để thoát.
 
 Không có terminal thật (pipe/file) hoặc thiếu prompt_toolkit -> dùng lại chat
 dòng lệnh cũ (`aiplus chat --plain`).
@@ -19,18 +24,19 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from aiplus import __version__, ui
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 4096
-MAX_CONVO_LINES = 600
+MAX_CONVO_LINES = 2000
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 SLASH_HELP: dict[str, str] = {
@@ -41,6 +47,9 @@ SLASH_HELP: dict[str, str] = {
     "/model [tên]": "Xem/đổi model đang dùng",
     "/models": "Liệt kê model lấy từ Space (/list_models)",
     "/mode [build|plan|ask]": "Chế độ AI: build=sửa được, plan=chỉ lập kế hoạch, ask=hỏi đáp thuần",
+    "/attach <tệp>": "Đính kèm ảnh/tệp vào tin nhắn tiếp theo (lặp được)",
+    "/detach": "Bỏ hết tệp đính kèm",
+    "/copy": "Copy câu trả lời gần nhất vào clipboard",
     "/stats": "Thống kê service và phiên hiện tại",
     "/service": "Thông tin background service (địa chỉ, pid, thời gian chạy)",
     "/theme": "Đổi giao diện Sáng/Tối",
@@ -54,26 +63,48 @@ SLASH_HELP: dict[str, str] = {
     "/version": "Phiên bản AIPlus CLI",
 }
 
+# Lệnh chạy được ngay không cần tham số (dùng cho bảng lệnh Ctrl+P).
+NO_ARG_COMMANDS = {"/help", "/clear", "/new", "/models", "/stats", "/service", "/theme", "/pwd",
+                   "/sessions", "/doctor", "/version", "/copy", "/exit", "/detach"}
+
 PALETTE: dict[str, dict[str, str]] = {
     "dark": {
-        "app": "bg:#09090b #fafafa",
-        "conversation": "bg:#09090b #e4e4e7",
-        "status": "bg:#18181b #a1a1aa",
-        "status_mode": "bg:#18181b #a3e635 bold",
-        "input": "bg:#111113 #fafafa",
-        "prompt": "#a3e635 bold",
-        "hint": "bg:#111113 #71717a",
-        "frame": "#27272a",
+        "conversation": "bg:#000000 #e4e4e7",
+        "topbar": "bg:#000000 #a1a1aa",
+        "topbar_title": "bg:#18181b #fafafa bold",
+        "status": "bg:#000000 #a1a1aa",
+        "status_mode": "bg:#000000 #60a5fa bold",
+        "status_key": "bg:#000000 #e4e4e7",
+        "bottombar": "bg:#000000 #71717a",
+        "input": "bg:#000000 #fafafa",
+        "prompt": "bg:#000000 #a3e635 bold",
+        "hint": "bg:#000000 #71717a",
+        "frame.border": "bg:#000000 #3f3f46",
+        "palette": "bg:#18181b #e4e4e7",
+        "palette.title": "bg:#18181b #fafafa bold",
+        "palette.selected": "bg:#27272a #fafafa bold",
+        "palette.key": "bg:#18181b #a3e635",
+        "hero": "bg:#000000 #fafafa",
+        "hero_dim": "bg:#000000 #52525b",
     },
     "light": {
-        "app": "bg:#fafafa #18181b",
-        "conversation": "bg:#fafafa #27272a",
-        "status": "bg:#e4e4e7 #52525b",
-        "status_mode": "bg:#e4e4e7 #15803d bold",
-        "input": "bg:#ffffff #18181b",
-        "prompt": "#15803d bold",
-        "hint": "bg:#ffffff #a1a1aa",
-        "frame": "#d4d4d8",
+        "conversation": "bg:#fafafa #18181b",
+        "topbar": "bg:#fafafa #52525b",
+        "topbar_title": "bg:#e4e4e7 #18181b bold",
+        "status": "bg:#fafafa #52525b",
+        "status_mode": "bg:#fafafa #2563eb bold",
+        "status_key": "bg:#fafafa #18181b",
+        "bottombar": "bg:#fafafa #a1a1aa",
+        "input": "bg:#fafafa #18181b",
+        "prompt": "bg:#fafafa #15803d bold",
+        "hint": "bg:#fafafa #a1a1aa",
+        "frame.border": "bg:#fafafa #d4d4d8",
+        "palette": "bg:#ffffff #27272a",
+        "palette.title": "bg:#ffffff #18181b bold",
+        "palette.selected": "bg:#e4e4e7 #18181b bold",
+        "palette.key": "bg:#ffffff #15803d",
+        "hero": "bg:#fafafa #18181b",
+        "hero_dim": "bg:#fafafa #a1a1aa",
     },
 }
 
@@ -119,6 +150,56 @@ def trim_lines(text: str, max_lines: int = MAX_CONVO_LINES) -> str:
     return "".join(lines[-max_lines:])
 
 
+def copy_to_clipboard(text: str) -> bool:
+    """Copy văn bản vào clipboard: tkinter -> PowerShell Set-Clipboard (Windows)."""
+    if not text:
+        return False
+    try:
+        import tkinter as tk
+
+        root = tk.Tk()
+        root.withdraw()
+        root.clipboard_clear()
+        root.clipboard_append(text)
+        root.update()
+        root.destroy()
+        return True
+    except Exception:  # noqa: BLE001 - không có màn hình/tkinter thì thử cách khác
+        pass
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
+                input=text.encode("utf-8"), check=True, timeout=15, capture_output=True,
+            )
+            return True
+        except Exception:  # noqa: BLE001
+            pass
+    return False
+
+
+LOGO_LETTERS: dict[str, list[str]] = {
+    "A": [" █████ ", "██   ██", "███████", "██   ██", "██   ██"],
+    "I": ["██████", "  ██  ", "  ██  ", "  ██  ", "██████"],
+    "P": ["██████ ", "██   ██", "██████ ", "██     ", "██     "],
+    "L": ["██     ", "██     ", "██     ", "██     ", "███████"],
+    "U": ["██   ██", "██   ██", "██   ██", "██   ██", " █████ "],
+    "S": [" ██████", "██     ", " █████ ", "     ██", "██████ "],
+}
+
+
+def logo_lines(word: str = "AIPlus") -> list[str]:
+    """Logo chữ khối ASCII (mỗi chữ cái 5 dòng) dùng cho màn hình khởi đầu."""
+    rows = [""] * 5
+    for ch in word.upper():
+        glyph = LOGO_LETTERS.get(ch)
+        if glyph is None:
+            continue
+        for i in range(5):
+            rows[i] += glyph[i] + " "
+    return [row.rstrip() for row in rows]
+
+
 # --------------------------------------------------------------------------- #
 # Giao diện chính
 # --------------------------------------------------------------------------- #
@@ -142,11 +223,23 @@ class AIPlusTUI:
         self.busy = False
         self.spin = 0
         self.message_count = 0
+        self._busy_since = 0.0
         self._cancel_requested = False
-        self._blocks: list[tuple[str, str]] = []  # (loại, nội dung ANSI)
+        self._blocks: list[list[str]] = []  # [loại, nội dung ANSI]
         self._app: Any = None
         self._input_buffer: Any = None
+        self._palette_buffer: Any = None
+        self._palette_window: Any = None
+        self._palette_query_window: Any = None
+        self._input_window: Any = None
+        self._conversation_pane: Any = None
+        self._follow_tail = True
         self._lock = threading.Lock()
+        self._pending_files: list[Path] = []
+        self._last_reply_text = ""
+        self._thinking_index: int | None = None
+        self.palette_open = False
+        self.palette_index = 0
 
     # -- service HTTP ---------------------------------------------------- #
     def _url(self, path: str) -> str:
@@ -179,148 +272,268 @@ class AIPlusTUI:
                 "Thử lại bằng lệnh `aiplus` hoặc `aiplus serve` ở cửa sổ khác."
             ) from exc
 
-    # -- dựng khung hội thoại -------------------------------------------- #
-    def _width(self) -> int:
+    # -- kích thước / trạng thái ------------------------------------------ #
+    def _size(self) -> tuple[int, int]:
         try:
-            return max(40, self._app.output.get_size().columns - 2)
+            size = self._app.output.get_size()
+            return max(40, size.columns), max(10, size.rows)
         except Exception:  # noqa: BLE001
-            return max(40, shutil.get_terminal_size((100, 30)).columns - 2)
+            term = shutil.get_terminal_size((100, 30))
+            return max(40, term.columns), max(10, term.lines)
+
+    def _width(self) -> int:
+        return self._size()[0] - 2
+
+    def _conversation_height(self) -> int:
+        rows = self._size()[1]
+        chrome = 6 + (10 if self.palette_open else 0)  # top + khung nhập + thanh dưới
+        return max(5, rows - chrome)
 
     def _add(self, kind: str, content: str) -> None:
         with self._lock:
-            self._blocks.append((kind, content))
+            self._blocks.append([kind, content])
+
+    # -- màn hình khởi đầu (logo giữa màn hình như OpenCode) -------------- #
+    def _hero(self) -> str:
+        from rich.text import Text
+
+        width, _ = self._size()
+        lines = logo_lines()
+        block_width = max(len(line) for line in lines)
+        left = max(0, (width - block_width) // 2)
+        pad_top = max(0, (self._conversation_height() - 14) // 2)
+
+        text = Text()
+        text.append("\n" * pad_top)
+        for i, line in enumerate(lines):
+            style = "bold #fafafa" if i % 2 == 0 else "bold #a1a1aa"
+            text.append(" " * left + line + "\n", style=style)
+        text.append("\n" + " " * max(0, (width - 34) // 2), style="")
+        text.append("AIPlus CLI", style="bold #a3e635")
+        text.append(f" · v{__version__} · model {self.model}\n", style="#a1a1aa")
+        text.append(" " * max(0, (width - 46) // 2), style="")
+        text.append("Hỏi bất cứ điều gì… gõ /help để xem lệnh\n", style="#e4e4e7")
+        text.append(" " * max(0, (width - 58) // 2), style="")
+        text.append("Ví dụ: Viết hàm debounce bằng TypeScript\n", style="#52525b")
+        return rich_to_ansi(text, width=width)
 
     def _render_conversation(self) -> str:
         with self._lock:
-            blocks = list(self._blocks)
-        out = "\n".join(content.rstrip("\n") for _kind, content in blocks)
-        return trim_lines(out + "\n")
-
-    def _banner(self) -> str:
-        from rich.panel import Panel
-        from rich.text import Text
-
-        body = Text()
-        body.append("AIPlus CLI", style="bold #a3e635")
-        body.append(f"  v{__version__}\n", style="dim")
-        body.append("model: ", style="dim")
-        body.append(f"{self.model}", style="bold")
-        body.append("   ·   ", style="dim")
-        body.append(str(self.cwd), style="")
-        body.append("\n")
-        body.append(f"service: {self.host}:{self.port}", style="dim")
-        if self.service_info.get("pid"):
-            body.append(f" (pid {self.service_info['pid']})", style="dim")
-        body.append("\nGõ ", style="dim")
-        body.append("/help", style="bold")
-        body.append(" để xem lệnh · nhập yêu cầu lập trình bằng tiếng Việt · ", style="dim")
-        body.append("Esc", style="bold")
-        body.append(" huỷ · ", style="dim")
-        body.append("Ctrl+L", style="bold")
-        body.append(" xoá · ", style="dim")
-        body.append("Ctrl+C", style="bold")
-        body.append(" 2 lần để thoát", style="dim")
-        return rich_to_ansi(Panel(body, border_style="#27272a", padding=(0, 1)), width=self._width())
-
-    # -- thanh trạng thái ------------------------------------------------- #
-    def _status_text(self) -> Any:
-        from prompt_toolkit.formatted_text import FormattedText
-
-        if self.busy:
-            frame = SPINNER[self.spin % len(SPINNER)]
-            self.spin += 1
-            state = f" {frame} đang gửi tới Space…"
+            blocks = [list(b) for b in self._blocks]
+        if not blocks:
+            content = self._hero()
         else:
-            state = ""
-        clock = time.strftime("%H:%M:%S")
-        parts: list[tuple[str, str]] = [
-            ("class:status_mode", f" {self.mode} "),
-            ("class:status", f" · {self.model} · {self.cwd} · service {self.host}:{self.port}"
-                             f" · {self.message_count} tin · {clock}{state} "),
-        ]
-        return FormattedText(parts)
+            out = "\n".join(str(b[1]).rstrip("\n") for b in blocks)
+            content = trim_lines(out + "\n")
+        # Tự bám đuôi như terminal thật; PageUp để dừng bám và xem lại.
+        if self._conversation_pane is not None:
+            total = content.count("\n") + 1
+            max_scroll = max(0, total - self._conversation_height())
+            if self._follow_tail:
+                self._conversation_pane.vertical_scroll = max_scroll
+            else:
+                self._conversation_pane.vertical_scroll = min(
+                    self._conversation_pane.vertical_scroll, max_scroll)
+        return content
 
-    def _input_hint(self) -> Any:
+    # -- thanh trên / dưới / trạng thái ô nhập ---------------------------- #
+    def _top_bar_text(self) -> Any:
         from prompt_toolkit.formatted_text import FormattedText
 
         return FormattedText([
-            ("class:hint", " Enter gửi · Alt+Enter xuống dòng · / lệnh · Tab gợi ý · Esc huỷ "),
+            ("class:topbar_title", " OC "),
+            ("class:topbar", f" Lệnh tạo AIPlus CLI bản pro   "),
+            ("class:topbar_title", " + Phiên mới (Ctrl+P) "),
         ])
 
+    def _input_status_text(self) -> Any:
+        from prompt_toolkit.formatted_text import FormattedText
+
+        width = self._width()
+        left = f" {self.mode.title()} · {self.model} AIPlus API"
+        right = "ctrl+p lệnh  ctrl+y copy  esc huỷ "
+        gap = " " * max(1, width - len(left) - len(right))
+        return FormattedText([
+            ("class:status_mode", f" {self.mode.title()} "),
+            ("class:status", f"· {self.model} AIPlus API{gap}{right}"),
+        ])
+
+    def _bottom_bar_text(self) -> Any:
+        from prompt_toolkit.formatted_text import FormattedText
+
+        width = self._width()
+        left = f" ◉ {self.cfg.get('space') or 'lamgamepro1/CodeGo'} · service {self.host}:{self.port}"
+        if self._pending_files:
+            left += f" · 📎 {len(self._pending_files)} tệp"
+        right = f"v{__version__} "
+        gap = " " * max(1, width - len(left) - len(right))
+        return FormattedText([("class:bottombar", left + gap + right)])
+
+    # -- bảng lệnh Ctrl+P ------------------------------------------------- #
+    def _palette_matches(self) -> list[str]:
+        query = (self._palette_buffer.text if self._palette_buffer is not None else "").strip().lower()
+        items = list(SLASH_HELP)
+        if query:
+            items = [item for item in items if query in item.lower()]
+        return items
+
+    def _palette_text(self) -> Any:
+        from prompt_toolkit.formatted_text import FormattedText
+
+        if not self.palette_open:
+            return FormattedText([])
+        matches = self._palette_matches()
+        if matches:
+            self.palette_index = max(0, min(self.palette_index, len(matches) - 1))
+        else:
+            self.palette_index = 0
+        parts: list[tuple[str, str]] = [("class:palette.title", " Tìm lệnh "), ("class:palette", " (Esc để đóng)\n\n")]
+        for i, name in enumerate(matches[:7]):
+            selected = i == self.palette_index
+            style = "class:palette.selected" if selected else "class:palette"
+            marker = "❯ " if selected else "  "
+            desc = SLASH_HELP.get(name, "")
+            parts.append((style, f"{marker}{name:<24}"))
+            parts.append(("class:palette.key" if selected else "class:palette", f" {desc}\n"))
+        if not matches:
+            parts.append(("class:palette", "  Không có lệnh khớp.\n"))
+        return FormattedText(parts)
+
+    def _toggle_palette(self, open_: bool | None = None) -> None:
+        self.palette_open = not self.palette_open if open_ is None else open_
+        self.palette_index = 0
+        if self._palette_buffer is not None:
+            self._palette_buffer.reset()
+        if self._app is not None:
+            target = self._palette_query_window if self.palette_open else self._input_window
+            if target is not None:
+                self._app.layout.focus(target)
+        self._invalidate()
+
+    def _execute_palette(self) -> None:
+        matches = self._palette_matches()
+        if not matches:
+            self._toggle_palette(False)
+            return
+        command = matches[self.palette_index]
+        self._toggle_palette(False)
+        if command in NO_ARG_COMMANDS:
+            self._handle_slash(command)
+        else:
+            self._input_buffer.text = command + " "
+            self._input_buffer.cursor_position = len(self._input_buffer.text)
+        self._invalidate()
+
     # -- vòng đời ứng dụng ------------------------------------------------ #
+    def _make_style(self) -> Any:
+        from prompt_toolkit.styles import Style
+
+        return Style.from_dict(dict(PALETTE[self.theme]))
+
     def _build_app(self, input: Any = None, output: Any = None) -> Any:
         from prompt_toolkit import Application
         from prompt_toolkit.buffer import Buffer
         from prompt_toolkit.completion import WordCompleter
+        from prompt_toolkit.filters import Condition
         from prompt_toolkit.formatted_text import ANSI
         from prompt_toolkit.history import FileHistory
         from prompt_toolkit.key_binding import KeyBindings
-        from prompt_toolkit.layout import HSplit, Layout, ScrollablePane, Window
+        from prompt_toolkit.layout import HSplit, Layout, ScrollablePane, VSplit, Window
         from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
-        from prompt_toolkit.styles import Style
+        from prompt_toolkit.widgets import Frame
+
         from aiplus.util import home
 
         self._input_buffer = Buffer(
             name="input",
             multiline=True,
-            completer=WordCompleter(
-                sorted(cmd.split(" ")[0] for cmd in SLASH_HELP), ignore_case=True,
-                sentence=False, match_middle=False,
-            ),
+            completer=WordCompleter(sorted(cmd.split(" ")[0] for cmd in SLASH_HELP),
+                                    ignore_case=True, sentence=False),
             complete_while_typing=True,
             history=FileHistory(str(home() / "history_tui")),
         )
+        self._palette_buffer = Buffer(name="palette", multiline=False)
 
-        conversation = ScrollablePane(
-            Window(
-                content=FormattedTextControl(lambda: ANSI(self._render_conversation())),
-                wrap_lines=True,
-                style="class:conversation",
-            ),
-            show_scrollbar=True,
+        conversation_window = Window(
+            content=FormattedTextControl(lambda: ANSI(self._render_conversation())),
+            wrap_lines=True,
+            style="class:conversation",
         )
-        status = Window(
-            content=FormattedTextControl(self._status_text),
-            height=1,
-            style="class:status",
+        self._conversation_pane = ScrollablePane(
+            conversation_window, keep_cursor_visible=False, show_scrollbar=False,
         )
-        hint = Window(
-            content=FormattedTextControl(self._input_hint),
-            height=1,
-            style="class:hint",
+        palette_window = Window(
+            content=FormattedTextControl(self._palette_text),
+            height=lambda: 10 if self.palette_open else 0,
+            style="class:palette",
         )
-        input_window = Window(
+        self._palette_window = palette_window
+        palette_query = Window(
+            content=BufferControl(buffer=self._palette_buffer),
+            height=lambda: 1 if self.palette_open else 0,
+            style="class:palette",
+        )
+        self._palette_query_window = palette_query
+        self._input_window = Window(
             content=BufferControl(buffer=self._input_buffer),
             height=lambda: min(6, max(1, self._input_buffer.document.line_count)),
             style="class:input",
         )
-        prompt = Window(
-            content=FormattedTextControl(lambda: [("class:prompt", "aiplus> ")]),
-            width=9,
-            style="class:input",
-        )
-        from prompt_toolkit.layout import VSplit
-
-        layout = Layout(
-            HSplit([
-                conversation,
-                status,
-                hint,
-                VSplit([prompt, input_window]),
+        input_frame = Frame(HSplit([
+            VSplit([
+                Window(content=FormattedTextControl(lambda: [("class:prompt", " ❯ ")]),
+                       width=3, style="class:input"),
+                self._input_window,
             ]),
-            focused_element=input_window,
-        )
+            Window(content=FormattedTextControl(self._input_status_text),
+                   height=1, style="class:status"),
+        ]))
+
+        layout = Layout(HSplit([
+            Window(content=FormattedTextControl(self._top_bar_text),
+                   height=1, style="class:topbar"),
+            self._conversation_pane,
+            palette_window,
+            palette_query,
+            input_frame,
+            Window(content=FormattedTextControl(self._bottom_bar_text),
+                   height=1, style="class:bottombar"),
+        ]), focused_element=self._input_window)
 
         kb = KeyBindings()
+        palette_open = Condition(lambda: self.palette_open)
+        palette_closed = ~palette_open
 
-        @kb.add("enter")
+        @kb.add("enter", filter=palette_closed)
         def _(event: Any) -> None:
             if self._input_buffer.text.strip():
                 self._submit()
 
-        @kb.add("escape", "enter")
+        @kb.add("escape", "enter", filter=palette_closed)
         def _(event: Any) -> None:
             self._input_buffer.insert_text("\n")
+
+        @kb.add("c-p")
+        def _(event: Any) -> None:
+            self._toggle_palette()
+
+        @kb.add("enter", filter=palette_open)
+        def _(event: Any) -> None:
+            self._execute_palette()
+
+        @kb.add("up", filter=palette_open)
+        def _(event: Any) -> None:
+            self.palette_index = max(0, self.palette_index - 1)
+            event.app.invalidate()
+
+        @kb.add("down", filter=palette_open)
+        def _(event: Any) -> None:
+            self.palette_index += 1
+            event.app.invalidate()
+
+        @kb.add("escape", filter=palette_open)
+        def _(event: Any) -> None:
+            self._toggle_palette(False)
 
         @kb.add("c-c")
         def _(event: Any) -> None:
@@ -339,37 +552,52 @@ class AIPlusTUI:
         def _(event: Any) -> None:
             with self._lock:
                 self._blocks.clear()
+            self._follow_tail = True
             event.app.invalidate()
 
-        @kb.add("escape")
+        @kb.add("c-y")
+        def _(event: Any) -> None:
+            self._copy_last_reply()
+
+        @kb.add("escape", filter=palette_closed)
         def _(event: Any) -> None:
             if self.busy:
                 self._cancel_requested = True
                 event.app.invalidate()
 
-        palette = PALETTE[self.theme]
-        style = Style.from_dict({
-            "app": palette["app"],
-            "conversation": palette["conversation"],
-            "status": palette["status"],
-            "status_mode": palette["status_mode"],
-            "input": palette["input"],
-            "prompt": palette["prompt"],
-            "hint": palette["hint"],
-            "frame": palette["frame"],
-        })
+        @kb.add("pageup")
+        def _(event: Any) -> None:
+            self._scroll_conversation(-10)
+
+        @kb.add("pagedown")
+        def _(event: Any) -> None:
+            self._scroll_conversation(10)
 
         app = Application(
             layout=layout,
             key_bindings=kb,
             full_screen=True,
             mouse_support=True,
-            style=style,
+            style=self._make_style(),
             input=input,
             output=output,
         )
         self._app = app
         return app
+
+    def _scroll_conversation(self, delta: int) -> None:
+        if self._conversation_pane is None:
+            return
+        self._follow_tail = False
+        height = self._conversation_height()
+        with self._lock:
+            total = sum(str(b[1]).count("\n") + 1 for b in self._blocks)
+        max_scroll = max(0, total - height)
+        new_scroll = max(0, min(max_scroll, self._conversation_pane.vertical_scroll + delta))
+        self._conversation_pane.vertical_scroll = new_scroll
+        if new_scroll >= max_scroll:
+            self._follow_tail = True
+        self._invalidate()
 
     # -- gửi / nhận ------------------------------------------------------- #
     def _submit(self) -> None:
@@ -382,6 +610,7 @@ class AIPlusTUI:
             self._handle_slash(text)
         else:
             self._start_request(text)
+        self._follow_tail = True
         self._invalidate()
 
     @staticmethod
@@ -395,7 +624,8 @@ class AIPlusTUI:
 
     def _invalidate(self) -> None:
         try:
-            self._app.invalidate()
+            if self._app is not None:
+                self._app.invalidate()
         except Exception:  # noqa: BLE001
             pass
 
@@ -404,67 +634,97 @@ class AIPlusTUI:
             self._add("info", ui.dim("Đang chờ câu trả lời trước, hãy đợi hoặc bấm Esc để huỷ."))
             return
         self.busy = True
+        self._busy_since = time.time()
         self._cancel_requested = False
-        if self._app is not None:
-            self._app.refresh_interval = 0.12  # spinner quay khi đang chờ AI
-        thread = threading.Thread(target=self._request_worker, args=(text,), daemon=True)
-        thread.start()
+        with self._lock:
+            self._blocks.append(["thinking", ""])
+            self._thinking_index = len(self._blocks) - 1
+        threading.Thread(target=self._spinner_loop, daemon=True).start()
+        threading.Thread(target=self._request_worker, args=(text,), daemon=True).start()
+
+    def _spinner_loop(self) -> None:
+        """Cập nhật spinner theo thời gian thực - không phụ thuộc vào phím bấm."""
+        while self.busy:
+            elapsed = time.time() - self._busy_since
+            frame = SPINNER[self.spin % len(SPINNER)]
+            self.spin += 1
+            with self._lock:
+                if self._thinking_index is not None and self._thinking_index < len(self._blocks):
+                    if self._blocks[self._thinking_index][0] == "thinking":
+                        self._blocks[self._thinking_index][1] = (
+                            f" {frame} AIPlus đang suy nghĩ… {elapsed:.0f}s (Esc để huỷ)")
+            self._invalidate()
+            time.sleep(0.1)
+
+    def _set_thinking(self, content: str) -> None:
+        with self._lock:
+            if self._thinking_index is not None and self._thinking_index < len(self._blocks):
+                self._blocks[self._thinking_index] = ["assistant", content]
 
     def _request_worker(self, text: str) -> None:
         timeout = max(60.0, float(self.cfg.get("request_timeout") or 180) * 2)
         reply = ""
         error = ""
         try:
-            data = self._request("/chat", {"message": text}, timeout=timeout)
+            payload: dict[str, Any] = {"message": text}
+            if self._pending_files:
+                payload["files"] = [str(p) for p in self._pending_files]
+                self._pending_files = []
+            data = self._request("/chat", payload, timeout=timeout)
             reply = str(data.get("reply") or "")
         except ServiceError as exc:
             error = str(exc)
         except Exception as exc:  # noqa: BLE001 - không để thread chết im lặng
             error = f"Lỗi không xác định: {type(exc).__name__}: {exc}"
-        finally:
-            self.busy = False
-            if self._app is not None:
-                self._app.refresh_interval = None
         if error:
-            self._add("error", rich_to_ansi(
-                self._styled(f"⚠ {error}", "bold #ef4444"), width=self._width()))
+            self.busy = False
+            self._set_thinking(rich_to_ansi(self._styled(f"⚠ {error}", "bold #ef4444"),
+                                           width=self._width()))
             self._invalidate()
             return
         if not reply.strip():
-            self._add("info", ui.dim("Space trả về câu trả lời rỗng, thử lại nhé."))
+            self.busy = False
+            self._set_thinking(ui.dim("Space trả về câu trả lời rỗng, thử lại nhé."))
             self._invalidate()
             return
         self.message_count += 2
+        self._last_reply_text = reply
         self._stream_reply(reply)
+        self.busy = False
+        self._follow_tail = True
+        self._invalidate()
 
     def _stream_reply(self, reply: str) -> None:
         chunks = split_chunks(reply)
         per_step = max(1, len(chunks) // 240)
         partial = ""
-        with self._lock:
-            self._blocks.append(("assistant", ""))
-            index = len(self._blocks) - 1
         for i in range(0, len(chunks), per_step):
             if self._cancel_requested:
                 partial += "\n… (đã dừng hiển thị theo yêu cầu)"
                 break
             partial += "".join(chunks[i:i + per_step])
-            with self._lock:
-                self._blocks[index] = ("assistant", partial + "▌")
+            self._set_thinking(partial + "▌")
             self._invalidate()
             time.sleep(0.012)
         rendered = markdown_to_ansi(reply, width=self._width())
         if self._cancel_requested:
             rendered += ui.dim("\n(đã dừng hiển thị theo yêu cầu)")
-        with self._lock:
-            self._blocks[index] = ("assistant", rendered)
-        self._invalidate()
+        self._set_thinking(rendered)
 
     @staticmethod
     def _styled(text: str, style: str) -> Any:
         from rich.text import Text
 
         return Text(text, style=style)
+
+    def _copy_last_reply(self) -> None:
+        if not self._last_reply_text:
+            self._add("info", ui.dim("Chưa có câu trả lời nào để copy."))
+        elif copy_to_clipboard(self._last_reply_text):
+            self._add("info", ui.ok("Đã copy câu trả lời gần nhất vào clipboard."))
+        else:
+            self._add("info", ui.warn("Không copy được vào clipboard trên máy này."))
+        self._invalidate()
 
     # -- lệnh slash ------------------------------------------------------- #
     def _info(self, text: str) -> None:
@@ -491,10 +751,12 @@ class AIPlusTUI:
         if cmd == "clear":
             with self._lock:
                 self._blocks.clear()
+            self._follow_tail = True
             return
         if cmd == "theme":
             self.theme = "light" if self.theme == "dark" else "dark"
-            self._app.style = self._make_style()
+            if self._app is not None:
+                self._app.style = self._make_style()
             self._info(f"Đã đổi giao diện: {self.theme}")
             return
         if cmd == "pwd":
@@ -532,6 +794,25 @@ class AIPlusTUI:
                 self._add("info", tools.read_file(arg, cwd=self.cwd))
             except Exception as exc:  # noqa: BLE001
                 self._info(f"Lỗi: {exc}")
+            return
+        if cmd == "attach":
+            if not arg:
+                self._info("Cách dùng: /attach <đường dẫn ảnh hoặc tệp>")
+                return
+            target = Path(arg).expanduser()
+            target = target if target.is_absolute() else (self.cwd / target)
+            if target.is_file():
+                self._pending_files.append(target)
+                self._info(f"Đã đính kèm ({len(self._pending_files)}): {target.name}")
+            else:
+                self._info(f"Không thấy tệp: {target}")
+            return
+        if cmd == "detach":
+            self._pending_files.clear()
+            self._info("Đã bỏ hết tệp đính kèm.")
+            return
+        if cmd == "copy":
+            self._copy_last_reply()
             return
         if cmd == "mode":
             if arg not in {"build", "plan", "ask"}:
@@ -580,7 +861,8 @@ class AIPlusTUI:
             lines = [f"{k}: {snap.get(k)}" for k in
                      ("service", "version", "space", "model", "mode", "cwd", "messages",
                       "started_at", "pid", "last_error") if snap.get(k) not in {None, ""}]
-            self._add("info", rich_to_ansi(self._styled("\n".join(lines), "#a1a1aa"), width=self._width()))
+            self._add("info", rich_to_ansi(self._styled("\n".join(lines), "#a1a1aa"),
+                                          width=self._width()))
             return
         if cmd == "new":
             try:
@@ -591,17 +873,16 @@ class AIPlusTUI:
             self.message_count = 0
             with self._lock:
                 self._blocks.clear()
-            self._add("info", rich_to_ansi(self._banner(), width=self._width()))
             return
         if cmd == "export":
             path = Path(arg or f"aiplus-{time.strftime('%Y%m%d-%H%M%S')}.md").expanduser()
             path = path if path.is_absolute() else (self.cwd / path)
             with self._lock:
-                blocks = list(self._blocks)
+                blocks = [list(b) for b in self._blocks]
             plain = []
             for kind, content in blocks:
-                clean = re.sub(r"\x1b\[[0-9;]*m", "", content)
-                plain.append(f"### {kind}\n{clean}" if kind != "user" else f"## Người dùng\n{clean}")
+                clean = re.sub(r"\x1b\[[0-9;]*m", "", str(content))
+                plain.append(f"## Người dùng\n{clean}" if kind == "user" else f"### {kind}\n{clean}")
             path.write_text("\n\n".join(plain) + "\n", encoding="utf-8")
             self._info(f"Đã xuất hội thoại → {path}")
             return
@@ -629,28 +910,12 @@ class AIPlusTUI:
             return
         self._info(f"Lệnh không rõ: /{cmd}. Gõ /help để xem danh sách.")
 
-    def _make_style(self) -> Any:
-        from prompt_toolkit.styles import Style
-
-        palette = PALETTE[self.theme]
-        return Style.from_dict({
-            "app": palette["app"],
-            "conversation": palette["conversation"],
-            "status": palette["status"],
-            "status_mode": palette["status_mode"],
-            "input": palette["input"],
-            "prompt": palette["prompt"],
-            "hint": palette["hint"],
-            "frame": palette["frame"],
-        })
-
     # -- chạy ------------------------------------------------------------- #
     def run(self) -> int:
-        self._add("info", self._banner())
         app = self._build_app()
         app.run()
         print(ui.dim(f"Cảm ơn đã dùng AIPlus CLI. Service nền vẫn chạy ở {self.host}:{self.port} "
-                     "(tắt bằng: aiplus serve --stop hoặc đóng tiến trình python đó)."))
+                     "(tắt bằng: aiplus serve --stop)."))
         return 0
 
 
@@ -679,4 +944,4 @@ def run_tui(cfg: dict[str, Any], host: str = DEFAULT_HOST, port: int = DEFAULT_P
 
 
 __all__ = ["AIPlusTUI", "run_tui", "rich_to_ansi", "markdown_to_ansi", "split_chunks", "trim_lines",
-           "ServiceError", "SLASH_HELP"]
+           "logo_lines", "copy_to_clipboard", "ServiceError", "SLASH_HELP"]

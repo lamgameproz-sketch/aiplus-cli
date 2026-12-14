@@ -59,6 +59,14 @@ def test_chat_qua_service_roi_clear(service):
     assert _get(base, "/session")["messages"] == 0
 
 
+def test_chat_kem_tep_qua_service(service, tmp_path):
+    base, _state = service
+    image = tmp_path / "anh.png"
+    image.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    data = _post(base, "/chat", {"message": "xin chào", "files": [str(image)]})
+    assert data["ok"] is True and data["reply"]
+
+
 def test_models_qua_service(service):
     base, _state = service
     data = _get(base, "/models")

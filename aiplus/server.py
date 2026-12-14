@@ -67,32 +67,42 @@ class ServiceState:
                 "pid": os.getpid(),
             }
 
-    def chat(self, message: str) -> str:
+    def chat(self, message: str, files: Any = None) -> str:
         from aiplus.context import is_simple_question
-        from aiplus.prompts import system_prompt as default_system_prompt
+        from aiplus.prompts import prompt_for, system_prompt as default_system_prompt
 
         text = str(message or "").strip()
         if not text:
             return ""
+        # Chỉ giữ tệp còn tồn tại; gửi kèm để Space xử lý ảnh/PDF/mã nguồn.
+        file_list = [str(f) for f in (files or []) if str(f) and Path(str(f)).expanduser().exists()]
+        language = str(self.cfg.get("language") or "vi")
         with self.lock:
             self.messages.append({"role": "user", "content": text})
             history = list(self.messages)
-        built = text if is_simple_question(text) else text
-        if not is_simple_question(text):
+        simple = is_simple_question(text)
+        if simple:
+            built = text
+        else:
             from aiplus.context import ContextBuilder
 
             built = ContextBuilder(self.cfg, cwd=self.cwd).build_text(text, history=history[:-1], files=[])
-        system = str(self.cfg.get("system_prompt") or default_system_prompt(str(self.cfg.get("language") or "vi")))
+        if simple:
+            # Câu chào/toán/hỏi thường: prompt ngắn để model không nhại lại vai trò.
+            system = prompt_for(text, language)
+        else:
+            system = str(self.cfg.get("system_prompt") or default_system_prompt(language))
         try:
             from aiplus.chat import MODE_INSTRUCTIONS
 
-            if MODE_INSTRUCTIONS.get(self.mode):
+            if not simple and MODE_INSTRUCTIONS.get(self.mode):
                 system = f"{system}\n\n{MODE_INSTRUCTIONS[self.mode].strip()}"
         except Exception:  # noqa: BLE001 - thiếu module chat cũng không được làm hỏng service
             pass
         try:
             reply = self.backend.chat(
                 built,
+                files=file_list,
                 model=str(self.cfg.get("model") or "") or None,
                 extra=system,
                 temperature=self.cfg.get("temperature"),
@@ -168,7 +178,7 @@ def make_handler(state: ServiceState, shutdown_event: threading.Event | None = N
             if path == "/chat":
                 data = self._read_json()
                 try:
-                    reply = state.chat(str(data.get("message") or ""))
+                    reply = state.chat(str(data.get("message") or ""), files=data.get("files") or [])
                 except BackendError as exc:
                     self._send_json({"ok": False, "error": exc.user_message}, 502)
                     return

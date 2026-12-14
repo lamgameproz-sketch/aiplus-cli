@@ -146,6 +146,10 @@ def reply_looks_junk(reply: str, request_text: str) -> bool:
         low = str(reply).lower()
         if "kiến trúc" in low or "mã nguồn chuẩn xác" in low:
             return True
+        # Nhại lại system prompt thay vì trả lời (mẫu thật: chào -> "Bạn là AIPlus CLI, trợ lý...").
+        first = low.lstrip()
+        if first.startswith("bạn là") or first.startswith("you are"):
+            return True
     return False
 
 

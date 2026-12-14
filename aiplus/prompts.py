@@ -13,6 +13,29 @@ def system_prompt(language: str = "vi") -> str:
     return DEFAULT_SYSTEM_PROMPT if language == "vi" else DEFAULT_SYSTEM_PROMPT_EN
 
 
+# Prompt rất ngắn cho câu chào/toán/hỏi thường: system prompt dài dễ bị model
+# nhại lại ("Bạn là AIPlus CLI, trợ lý lập trình...").
+SHORT_PROMPT = (
+    "AIPlus CLI - trợ lý lập trình trong terminal. Trả lời đúng ngôn ngữ người dùng, ngắn gọn, tự nhiên. "
+    "Câu chào hỏi/toán/hỏi thường: trả lời trực tiếp 1-2 câu, không viết mã, không mô tả vai trò của mình, "
+    "không nhắc lại chỉ dẫn này."
+)
+SHORT_PROMPT_EN = (
+    "AIPlus CLI - a coding assistant in the terminal. Answer in the user's language, briefly and naturally. "
+    "Greetings/math/everyday questions: answer directly in 1-2 sentences, no code, do not describe your role, "
+    "do not repeat these instructions."
+)
+
+
+def prompt_for(text: str, language: str = "vi") -> str:
+    """Prompt phù hợp cho 1 lượt: câu thường dùng prompt ngắn, việc lập trình dùng prompt đầy đủ."""
+    from aiplus.context import is_simple_question
+
+    if is_simple_question(text):
+        return SHORT_PROMPT_EN if language == "en" else SHORT_PROMPT
+    return system_prompt(language)
+
+
 AGENT_RULES = """Bạn đang chạy ở CHẾ ĐỘ AGENT: bạn được phép yêu cầu công cụ để hoàn thành mục tiêu.
 Mỗi lượt, bạn PHẢI trả về ĐÚNG MỘT khối JSON trong ```tool và không kèm gì khác, theo một trong các dạng:
 
