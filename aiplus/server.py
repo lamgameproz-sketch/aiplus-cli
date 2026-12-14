@@ -7,8 +7,10 @@ và phục vụ các endpoint JSON nhỏ cho TUI:
     GET  /health          -> {"ok": true, "version", "space", "model", "pid"}
     GET  /session         -> trạng thái phiên hiện tại (số tin nhắn, chế độ, cwd...)
     GET  /models          -> danh sách model từ Space (/list_models)
-    POST /chat            -> {"message": "..."} : gửi 1 lượt, trả {"reply": "..."}
+    GET  /session/messages-> các tin nhắn đang giữ trong service (để lưu phiên)
+    POST /chat            -> {"message": "...", "files": [...]} : gửi 1 lượt, trả {"reply": "..."}
     POST /config          -> {"model"|"mode"|"cwd"|"temperature"|...: giá trị mới}
+    POST /session/load    -> {"messages": [...]} : nạp lại 1 phiên đã lưu vào service
     POST /session/clear   -> xoá hội thoại của service
     POST /shutdown        -> tắt service
 
@@ -125,6 +127,28 @@ class ServiceState:
             self.messages.clear()
             self.last_error = ""
 
+    def messages_snapshot(self) -> list[dict[str, Any]]:
+        with self.lock:
+            return [dict(m) for m in self.messages]
+
+    def load_messages(self, messages: Any) -> int:
+        """Nạp lại lịch sử đã lưu (chỉ giữ role/content hợp lệ). Trả số tin đã nạp."""
+        clean: list[dict[str, Any]] = []
+        for item in messages if isinstance(messages, list) else []:
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role") or "")
+            content = item.get("content")
+            if role in {"user", "assistant", "system"} and isinstance(content, str) and content.strip():
+                entry = {"role": role, "content": content}
+                if item.get("ts"):
+                    entry["ts"] = str(item["ts"])
+                clean.append(entry)
+        with self.lock:
+            self.messages = clean
+            self.last_error = ""
+        return len(clean)
+
 
 def make_handler(state: ServiceState, shutdown_event: threading.Event | None = None):
     """Tạo lớp HTTP handler gắn với `state` (tách ra để test được)."""
@@ -159,6 +183,9 @@ def make_handler(state: ServiceState, shutdown_event: threading.Event | None = N
             path = self.path.rstrip("/")
             if path in {"", "/health", "/session"}:
                 self._send_json(state.snapshot())
+                return
+            if path == "/session/messages":
+                self._send_json({"ok": True, "messages": state.messages_snapshot()})
                 return
             if path == "/models":
                 try:
@@ -213,6 +240,11 @@ def make_handler(state: ServiceState, shutdown_event: threading.Event | None = N
                 payload = dict(state.snapshot())
                 payload.update({"ok": not errors, "errors": errors})
                 self._send_json(payload)
+                return
+            if path == "/session/load":
+                data = self._read_json()
+                loaded = state.load_messages(data.get("messages") or [])
+                self._send_json({"ok": True, "loaded": loaded})
                 return
             if path == "/session/clear":
                 state.clear()

@@ -67,6 +67,38 @@ def test_chat_kem_tep_qua_service(service, tmp_path):
     assert data["ok"] is True and data["reply"]
 
 
+def test_session_load_va_messages(service):
+    base, _state = service
+    data = _post(base, "/session/load", {"messages": [
+        {"role": "user", "content": "a"},
+        {"role": "assistant", "content": "b"},
+        {"role": "bad", "content": "x"},
+    ]})
+    assert data["loaded"] == 2
+    msgs = _get(base, "/session/messages")["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
+
+
+def test_phien_duoc_luu_va_mo_lai(service, tmp_path):
+    base, _state = service
+    from aiplus.session import new_session
+    from aiplus.tui import AIPlusTUI
+
+    host, port = base.replace("http://", "").split(":")
+    gui = AIPlusTUI(config_mod.load(), host=host, port=int(port), service={"ok": True}, cwd=tmp_path)
+    gui.session = new_session(config_mod.load(), cwd=tmp_path)
+    gui.session.add("user", "xin chào")
+    gui.session.add("assistant", "Chào bạn!")
+    gui._save_session()
+    name = gui.session.name
+    assert gui.store.load(name) is not None
+    gui._new_session()          # lưu phiên cũ, tạo phiên mới, xoá service
+    gui._open_session(name)     # mở lại phiên đã lưu
+    assert gui.session.name == name
+    msgs = _get(base, "/session/messages")["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
+
+
 def test_models_qua_service(service):
     base, _state = service
     data = _get(base, "/models")

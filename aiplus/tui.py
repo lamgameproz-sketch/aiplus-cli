@@ -43,7 +43,11 @@ SLASH_HELP: dict[str, str] = {
     "/help": "Xem tất cả lệnh của giao diện",
     "/exit (/quit)": "Thoát giao diện (service nền vẫn chạy)",
     "/clear": "Xoá màn hình hội thoại",
-    "/new": "Bắt đầu hội thoại mới (xoá lịch sử ở service)",
+    "/new": "Bắt đầu hội thoại mới (lưu phiên cũ lại trước)",
+    "/switch [tên]": "Chuyển sang cuộc hội thoại khác (không tên: mở danh sách)",
+    "/rename <tên>": "Đổi tên cuộc hội thoại hiện tại",
+    "/delete <tên>": "Xoá một cuộc hội thoại đã lưu",
+    "/save": "Lưu cuộc hội thoại ngay",
     "/model [tên]": "Xem/đổi model đang dùng",
     "/models": "Liệt kê model lấy từ Space (/list_models)",
     "/mode [build|plan|ask]": "Chế độ AI: build=sửa được, plan=chỉ lập kế hoạch, ask=hỏi đáp thuần",
@@ -65,7 +69,7 @@ SLASH_HELP: dict[str, str] = {
 
 # Lệnh chạy được ngay không cần tham số (dùng cho bảng lệnh Ctrl+P).
 NO_ARG_COMMANDS = {"/help", "/clear", "/new", "/models", "/stats", "/service", "/theme", "/pwd",
-                   "/sessions", "/doctor", "/version", "/copy", "/exit", "/detach"}
+                   "/sessions", "/doctor", "/version", "/copy", "/exit", "/detach", "/save"}
 
 PALETTE: dict[str, dict[str, str]] = {
     "dark": {
@@ -240,6 +244,13 @@ class AIPlusTUI:
         self._thinking_index: int | None = None
         self.palette_open = False
         self.palette_index = 0
+        # Phiên hội thoại: tab trên thanh đầu, lưu vào ~/.aiplus/sessions/*.json.
+        from aiplus.session import SessionStore
+
+        self.store = SessionStore()
+        self.session: Any = None
+        self.recent: list[str] = []
+        self._store_lock = threading.Lock()
 
     # -- service HTTP ---------------------------------------------------- #
     def _url(self, path: str) -> str:
@@ -293,6 +304,101 @@ class AIPlusTUI:
         with self._lock:
             self._blocks.append([kind, content])
 
+    # -- phiên hội thoại: tab trên thanh đầu + lưu dữ liệu ----------------- #
+    def _load_recent(self) -> None:
+        try:
+            self.recent = [s.name for s in self.store.list_all()[:6]]
+        except Exception:  # noqa: BLE001 - lỗi đĩa không được làm chết giao diện
+            self.recent = []
+
+    def _save_session(self) -> None:
+        if self.session is None:
+            return
+        try:
+            self.session.cwd = str(self.cwd)
+            self.session.model = self.model
+            if not self.session.messages:
+                return  # không lưu phiên rỗng
+            with self._store_lock:
+                self.store.save(self.session)
+                self._load_recent()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _maybe_title_session(self, text: str) -> None:
+        """Tin nhắn đầu tiên của phiên rỗng -> đặt tên phiên theo nội dung (như OpenCode)."""
+        if self.session is None or self.session.messages:
+            return
+        from aiplus.session import sanitize_name
+
+        base = sanitize_name(" ".join(str(text).split())[:40]) or "phien"
+        name, i = base, 2
+        while self.store.exists(name) and name != self.session.name:
+            name = f"{base}-{i}"
+            i += 1
+        old = self.session.name
+        self.session.name = name
+        try:
+            if old != name and self.store.exists(old):
+                self.store.delete(old)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _new_session(self) -> None:
+        from aiplus.session import new_session
+
+        self._save_session()
+        self.session = new_session(self.cfg, cwd=self.cwd)
+        self.message_count = 0
+        self._last_reply_text = ""
+        with self._lock:
+            self._blocks.clear()
+        try:
+            self._request("/session/clear", {})
+        except ServiceError:
+            pass
+        self._load_recent()
+        self._follow_tail = True
+
+    def _open_session(self, name: str) -> None:
+        sess = self.store.load(name)
+        if sess is None:
+            self._info(f"Không tìm thấy phiên: {name}")
+            return
+        if self.session is not None and self.session.name != sess.name:
+            self._save_session()
+        self.session = sess
+        if sess.cwd and Path(sess.cwd).is_dir():
+            self.cwd = Path(sess.cwd)
+        if sess.model:
+            self.model = sess.model
+        msgs = [dict(m) for m in sess.messages]
+        try:
+            self._request("/session/load", {"messages": msgs})
+        except ServiceError as exc:
+            self._info(f"Không nạp được phiên vào service: {exc}")
+        with self._lock:
+            self._blocks.clear()
+        for msg in msgs:
+            role, content = str(msg.get("role") or ""), str(msg.get("content") or "")
+            if role == "user":
+                self._add("user", rich_to_ansi(self._user_text(content), width=self._width()))
+            elif role == "assistant":
+                self._add("assistant", markdown_to_ansi(content, width=self._width()))
+        self.message_count = len(msgs)
+        self._last_reply_text = next(
+            (str(m.get("content")) for m in reversed(msgs) if m.get("role") == "assistant"), "")
+        self._follow_tail = True
+        self._load_recent()
+
+    def _cycle_session(self) -> None:
+        names = [s.name for s in self.store.list_all()]
+        if not names:
+            return
+        current = self.session.name if self.session else None
+        index = names.index(current) if current in names else -1
+        self._open_session(names[(index + 1) % len(names)])
+
     # -- màn hình khởi đầu (logo giữa màn hình như OpenCode) -------------- #
     def _hero(self) -> str:
         from rich.text import Text
@@ -340,11 +446,16 @@ class AIPlusTUI:
     def _top_bar_text(self) -> Any:
         from prompt_toolkit.formatted_text import FormattedText
 
-        return FormattedText([
-            ("class:topbar_title", " OC "),
-            ("class:topbar", f" Lệnh tạo AIPlus CLI bản pro   "),
-            ("class:topbar_title", " + Phiên mới (Ctrl+P) "),
-        ])
+        active = self.session.name if self.session else ""
+        parts: list[tuple[str, str]] = [("class:topbar_title", " OC ")]
+        for name in self.recent[:4]:
+            label = name if len(name) <= 18 else name[:17] + "…"
+            style = "class:topbar_title" if name == active else "class:topbar"
+            parts.append((style, f" {label} "))
+            parts.append(("class:topbar", "│"))
+        parts.append(("class:topbar_title", " + "))
+        parts.append(("class:topbar", " ctrl+x n mới · ctrl+x l chuyển · ctrl+x m model "))
+        return FormattedText(parts)
 
     def _input_status_text(self) -> Any:
         from prompt_toolkit.formatted_text import FormattedText
@@ -559,6 +670,22 @@ class AIPlusTUI:
         def _(event: Any) -> None:
             self._copy_last_reply()
 
+        @kb.add("c-x", "n")
+        def _(event: Any) -> None:
+            self._new_session()
+            event.app.invalidate()
+
+        @kb.add("c-x", "l")
+        def _(event: Any) -> None:
+            self._cycle_session()
+            event.app.invalidate()
+
+        @kb.add("c-x", "m")
+        def _(event: Any) -> None:
+            self._input_buffer.text = "/model "
+            self._input_buffer.cursor_position = len(self._input_buffer.text)
+            event.app.layout.focus(self._input_window)
+
         @kb.add("escape", filter=palette_closed)
         def _(event: Any) -> None:
             if self.busy:
@@ -609,6 +736,10 @@ class AIPlusTUI:
         if text.startswith("/"):
             self._handle_slash(text)
         else:
+            self._maybe_title_session(text)
+            if self.session is not None:
+                self.session.add("user", text, cwd=str(self.cwd))
+                self._save_session()
             self._start_request(text)
         self._follow_tail = True
         self._invalidate()
@@ -689,6 +820,9 @@ class AIPlusTUI:
             return
         self.message_count += 2
         self._last_reply_text = reply
+        if self.session is not None:
+            self.session.add("assistant", reply, cwd=str(self.cwd))
+            self._save_session()
         self._stream_reply(reply)
         self.busy = False
         self._follow_tail = True
@@ -865,14 +999,50 @@ class AIPlusTUI:
                                           width=self._width()))
             return
         if cmd == "new":
-            try:
-                self._request("/session/clear", {})
-            except ServiceError as exc:
-                self._info(f"Service báo lỗi: {exc}")
+            self._new_session()
+            return
+        if cmd == "save":
+            self._save_session()
+            self._info(f"Đã lưu phiên: {self.session.name if self.session else '(chưa có)'}")
+            return
+        if cmd == "switch":
+            if arg:
+                self._open_session(arg)
+            else:
+                self._load_recent()
+                self._info("Các phiên đã lưu: " + (", ".join(self.recent) or "(chưa có)")
+                           + " · dùng /switch <tên>")
+            return
+        if cmd == "rename":
+            if not arg or self.session is None:
+                self._info("Cách dùng: /rename <tên mới>")
                 return
-            self.message_count = 0
-            with self._lock:
-                self._blocks.clear()
+            from aiplus.session import sanitize_name
+
+            old = self.session.name
+            new_name = sanitize_name(arg)
+            self.session.name = new_name
+            try:
+                if old != new_name and self.store.exists(old):
+                    self.store.delete(old)
+            except Exception:  # noqa: BLE001
+                pass
+            self._save_session()
+            self._info(f"Đã đổi tên: {old} → {new_name}")
+            return
+        if cmd == "delete":
+            if not arg:
+                self._info("Cách dùng: /delete <tên phiên> (xem tên bằng /sessions)")
+                return
+            if self.store.delete(arg):
+                if self.session is not None and self.session.name == arg:
+                    self.session = None
+                    self._new_session()
+                else:
+                    self._load_recent()
+                self._info(f"Đã xoá phiên: {arg}")
+            else:
+                self._info(f"Không thấy phiên: {arg}")
             return
         if cmd == "export":
             path = Path(arg or f"aiplus-{time.strftime('%Y%m%d-%H%M%S')}.md").expanduser()
@@ -887,13 +1057,11 @@ class AIPlusTUI:
             self._info(f"Đã xuất hội thoại → {path}")
             return
         if cmd == "sessions":
-            from aiplus.session import SessionStore
-
-            names = SessionStore().list_names() if hasattr(SessionStore, "list_names") else []
-            if not names:
+            self._load_recent()
+            if not self.recent:
                 self._info("Chưa có phiên nào được lưu.")
             else:
-                self._info("Phiên đã lưu: " + ", ".join(names))
+                self._info("Phiên đã lưu: " + ", ".join(self.recent))
             return
         if cmd == "doctor":
             from aiplus.cli import run_doctor
@@ -912,8 +1080,18 @@ class AIPlusTUI:
 
     # -- chạy ------------------------------------------------------------- #
     def run(self) -> int:
+        # Mở lại cuộc hội thoại gần nhất (dữ liệu lưu ở ~/.aiplus/sessions), chưa có thì tạo mới.
+        self._load_recent()
+        saved = self.store.list_all()
+        if saved:
+            self._open_session(saved[0].name)
+        else:
+            self._new_session()
         app = self._build_app()
-        app.run()
+        try:
+            app.run()
+        finally:
+            self._save_session()
         print(ui.dim(f"Cảm ơn đã dùng AIPlus CLI. Service nền vẫn chạy ở {self.host}:{self.port} "
                      "(tắt bằng: aiplus serve --stop)."))
         return 0

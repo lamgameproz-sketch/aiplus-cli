@@ -123,12 +123,18 @@ Chạy `aiplus` trong terminal thật sẽ:
    `/` và lịch sử mũi tên lên/xuống.
 3. Câu trả lời hiện dần từng đoạn như streaming, có spinner trong lúc chờ Space.
 
+**Tab hội thoại + lưu dữ liệu:** thanh trên cùng là danh sách các cuộc hội thoại (tab), tab đang mở
+được làm nổi bật, dấu `+` là cuộc mới. Mọi hội thoại tự lưu vào `~/.aiplus/sessions/*.json` sau mỗi
+tin nhắn; lần sau mở `aiplus` sẽ tự mở lại hội thoại gần nhất.
+
 Phím tắt: `Enter` gửi · `Alt+Enter` xuống dòng · `Esc` huỷ lượt đang hiện · `Ctrl+L` xoá màn hình ·
-`Ctrl+Y` copy câu trả lời gần nhất · `Ctrl+P` bảng lệnh · `PageUp/PageDown` cuộn hội thoại ·
+`Ctrl+Y` copy câu trả lời gần nhất · `Ctrl+P` bảng lệnh · `Ctrl+X N` hội thoại mới · `Ctrl+X L`
+chuyển hội thoại · `Ctrl+X M` đổi model · `PageUp/PageDown` cuộn hội thoại ·
 `Ctrl+C` xoá dòng đang gõ (2 lần khi trống để thoát) · `Ctrl+D` thoát.
 
-Lệnh trong giao diện: `/help /exit /clear /new /model /models /mode build|plan|ask /attach <tệp>
-/detach /copy /stats /service /theme /cd /pwd /ls /open /export /sessions /doctor /version`.
+Lệnh trong giao diện: `/help /exit /clear /new /switch /rename /delete /save /model /models
+/mode build|plan|ask /attach <tệp> /detach /copy /stats /service /theme /cd /pwd /ls /open
+/export /sessions /doctor /version`.
 `/attach` đính kèm ảnh hoặc tệp vào tin nhắn tiếp theo (Space nhận qua trường `files`).
 
 Quản lý service trực tiếp:
