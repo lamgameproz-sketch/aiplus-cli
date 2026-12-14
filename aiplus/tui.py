@@ -51,6 +51,14 @@ SLASH_HELP: dict[str, str] = {
     "/model [tên]": "Xem/đổi model đang dùng",
     "/models": "Liệt kê model lấy từ Space (/list_models)",
     "/mode [build|plan|ask]": "Chế độ AI: build=sửa được, plan=chỉ lập kế hoạch, ask=hỏi đáp thuần",
+    "/fast": "Chế độ AI Fast: trả lời nhanh, prompt ngắn",
+    "/thinking": "Chế độ AI Thinking: suy luận kỹ, prompt đầy đủ",
+    "/aimode [fast|thinking]": "Xem/đổi chế độ AI (ctrl+x a chuyển nhanh)",
+    "/run <lệnh>": "Chạy lệnh shell thật trên máy (hoặc gõ !lệnh)",
+    "/agent <mục tiêu>": "AI tự đọc/sửa tệp và chạy lệnh trên máy, xác nhận từng bước",
+    "/apply": "Ghi các khối mã có đường dẫn trong câu trả lời gần nhất (duyệt diff trước)",
+    "/undo": "Khôi phục lần ghi tệp gần nhất",
+    "/grep <mẫu>": "Tìm regex trong mã nguồn thư mục hiện tại",
     "/attach <tệp>": "Đính kèm ảnh/tệp vào tin nhắn tiếp theo (lặp được)",
     "/detach": "Bỏ hết tệp đính kèm",
     "/copy": "Copy câu trả lời gần nhất vào clipboard",
@@ -69,7 +77,8 @@ SLASH_HELP: dict[str, str] = {
 
 # Lệnh chạy được ngay không cần tham số (dùng cho bảng lệnh Ctrl+P).
 NO_ARG_COMMANDS = {"/help", "/clear", "/new", "/models", "/stats", "/service", "/theme", "/pwd",
-                   "/sessions", "/doctor", "/version", "/copy", "/exit", "/detach", "/save"}
+                   "/sessions", "/doctor", "/version", "/copy", "/exit", "/detach", "/save",
+                   "/fast", "/thinking", "/aimode", "/apply", "/undo"}
 
 PALETTE: dict[str, dict[str, str]] = {
     "dark": {
@@ -223,6 +232,7 @@ class AIPlusTUI:
         self.cwd = Path(cwd or Path.cwd()).resolve()
         self.theme = "dark"
         self.mode = str(self.cfg.get("mode") or "build")
+        self.ai_mode = str(self.cfg.get("ai_mode") or "fast")
         self.model = str(self.cfg.get("model") or "CDG-1.5")
         self.busy = False
         self.spin = 0
@@ -242,6 +252,7 @@ class AIPlusTUI:
         self._pending_files: list[Path] = []
         self._last_reply_text = ""
         self._thinking_index: int | None = None
+        self._pending_confirm: dict[str, Any] | None = None
         self.palette_open = False
         self.palette_index = 0
         # Phiên hội thoại: tab trên thanh đầu, lưu vào ~/.aiplus/sessions/*.json.
@@ -454,19 +465,20 @@ class AIPlusTUI:
             parts.append((style, f" {label} "))
             parts.append(("class:topbar", "│"))
         parts.append(("class:topbar_title", " + "))
-        parts.append(("class:topbar", " ctrl+x n mới · ctrl+x l chuyển · ctrl+x m model "))
+        parts.append(("class:topbar",
+                      " ctrl+x n mới · ctrl+x l chuyển · ctrl+x m model · ctrl+x a fast/thinking "))
         return FormattedText(parts)
 
     def _input_status_text(self) -> Any:
         from prompt_toolkit.formatted_text import FormattedText
 
         width = self._width()
-        left = f" {self.mode.title()} · {self.model} AIPlus API"
+        model_part = f"· {self.ai_mode.title()} · {self.model} AIPlus API"
         right = "ctrl+p lệnh  ctrl+y copy  esc huỷ "
-        gap = " " * max(1, width - len(left) - len(right))
+        gap = " " * max(1, width - len(f" {self.mode.title()} ") - len(model_part) - len(right))
         return FormattedText([
             ("class:status_mode", f" {self.mode.title()} "),
-            ("class:status", f"· {self.model} AIPlus API{gap}{right}"),
+            ("class:status", f"{model_part}{gap}{right}"),
         ])
 
     def _bottom_bar_text(self) -> Any:
@@ -686,6 +698,11 @@ class AIPlusTUI:
             self._input_buffer.cursor_position = len(self._input_buffer.text)
             event.app.layout.focus(self._input_window)
 
+        @kb.add("c-x", "a")
+        def _(event: Any) -> None:
+            self._set_ai_mode("thinking" if self.ai_mode == "fast" else "fast")
+            event.app.invalidate()
+
         @kb.add("escape", filter=palette_closed)
         def _(event: Any) -> None:
             if self.busy:
@@ -732,8 +749,13 @@ class AIPlusTUI:
         self._input_buffer.reset()
         if not text:
             return
+        if self._resolve_pending_confirm(text):
+            self._invalidate()
+            return
         self._add("user", rich_to_ansi(self._user_text(text), width=self._width()))
-        if text.startswith("/"):
+        if text.startswith("!"):
+            self._run_shell(text[1:])
+        elif text.startswith("/"):
             self._handle_slash(text)
         else:
             self._maybe_title_session(text)
@@ -860,6 +882,186 @@ class AIPlusTUI:
             self._add("info", ui.warn("Không copy được vào clipboard trên máy này."))
         self._invalidate()
 
+    # -- xác nhận y/n cho hành động nguy hiểm (ghi tệp, chạy lệnh của agent) -- #
+    _YES = {"y", "yes", "có", "co", "đồng ý", "dong y", "ok"}
+    _NO = {"n", "no", "không", "khong", "huỷ", "huy", "cancel"}
+
+    def _resolve_pending_confirm(self, text: str) -> bool:
+        """Đang chờ xác nhận: 'y'/'n' trả lời và mở khoá luồng đang chờ. Trả True nếu đã xử lý."""
+        slot = self._pending_confirm
+        if slot is None:
+            return False
+        low = text.strip().lower()
+        if low in self._YES:
+            slot["answer"] = True
+            slot["event"].set()
+            self._pending_confirm = None
+            self._add("info", ui.dim("→ Đồng ý."))
+            return True
+        if low in self._NO:
+            slot["answer"] = False
+            slot["event"].set()
+            self._pending_confirm = None
+            self._add("info", ui.dim("→ Huỷ."))
+            return True
+        self._info("Đang chờ xác nhận: gõ y (đồng ý) hoặc n (huỷ).")
+        return True
+
+    def _ask_confirm(self, question: str, timeout: float = 900) -> bool:
+        """Hỏi y/n qua dòng nhập chính (dùng cho agent chạy ở luồng nền)."""
+        event = threading.Event()
+        slot: dict[str, Any] = {"question": question, "event": event, "answer": False}
+        self._pending_confirm = slot
+        self._add("info", rich_to_ansi(self._styled(f"❓ {question}  [y/n]", "bold #f59e0b"),
+                                      width=self._width()))
+        self._invalidate()
+        event.wait(timeout)
+        self._pending_confirm = None
+        return bool(slot["answer"])
+
+    # -- chạy lệnh / agent / áp dụng code trên máy ------------------------- #
+    def _run_shell(self, cmd: str) -> None:
+        cmd = str(cmd or "").strip()
+        if not cmd:
+            self._info("Cách dùng: /run <lệnh> (hoặc !lệnh)")
+            return
+        self._add("shell", rich_to_ansi(self._styled(f"$ {cmd}", "#a3e635"), width=self._width()))
+
+        def work() -> None:
+            from aiplus import tools
+
+            try:
+                code, out = tools.run_shell(cmd, cwd=self.cwd, timeout=120)
+            except Exception as exc:  # noqa: BLE001 - lỗi lệnh không được làm chết giao diện
+                self._add("info", ui.err(f"Lỗi chạy lệnh: {exc}"))
+                self._invalidate()
+                return
+            text = str(out).rstrip()
+            if code != 0:
+                text += f"\n(mã thoát {code})"
+            self._add("shell", rich_to_ansi(self._styled(text or "(không có đầu ra)", "#a1a1aa"),
+                                            width=self._width()))
+            self._follow_tail = True
+            self._invalidate()
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _start_agent(self, goal: str) -> None:
+        goal = str(goal or "").strip()
+        if not goal:
+            self._info("Cách dùng: /agent <mục tiêu>, ví dụ: /agent thêm trang đăng nhập vào dự án")
+            return
+        if self.busy:
+            self._info("Đang bận một lượt khác, đợi xong hoặc Esc để huỷ.")
+            return
+        self.busy = True
+        self._busy_since = time.time()
+        self._cancel_requested = False
+        with self._lock:
+            self._blocks.append(["thinking", ""])
+            self._thinking_index = len(self._blocks) - 1
+        threading.Thread(target=self._spinner_loop, daemon=True).start()
+        threading.Thread(target=self._agent_worker, args=(goal,), daemon=True).start()
+
+    def _agent_worker(self, goal: str) -> None:
+        from aiplus.agent import AgentRunner
+        from aiplus.backend import AIPlusBackend
+
+        def output(line: str) -> None:
+            self._add("tool", ui.dim(str(line)))
+            self._follow_tail = True
+            self._invalidate()
+
+        try:
+            runner = AgentRunner(
+                AIPlusBackend(cfg=self.cfg), self.cfg, cwd=self.cwd,
+                confirm_fn=self._ask_confirm, output_fn=output,
+            )
+            steps = int(self.cfg.get("agent_steps") or 8)
+            result = runner.run(goal, max_steps=steps, yes=False)
+            summary = str(result.get("summary") or "")
+            body = (f"**Agent xong** ({result.get('steps', 0)} bước): {summary}" if result.get("success")
+                    else f"**Agent dừng**: {summary}")
+            self._set_thinking(markdown_to_ansi(body, width=self._width()))
+        except Exception as exc:  # noqa: BLE001
+            self._set_thinking(ui.err(f"Agent lỗi: {exc}"))
+        finally:
+            self.busy = False
+            self._follow_tail = True
+            self._invalidate()
+
+    def _apply_last_reply(self) -> None:
+        from aiplus import patch as patch_mod
+
+        blocks = [b for b in patch_mod.extract_code_blocks(self._last_reply_text) if b.path]
+        if not blocks:
+            self._info("Câu trả lời gần nhất không có khối mã kèm đường dẫn tệp (dạng ```python path=...).")
+            return
+
+        def work() -> None:
+            previews = patch_mod.preview_blocks(blocks, self.cwd)
+            valid = []
+            for preview in previews:
+                if preview.get("error"):
+                    self._add("info", ui.warn(f"{preview.get('path')}: {preview['error']}"))
+                    continue
+                valid.append(preview)
+                self._add("diff", rich_to_ansi(
+                    self._styled(str(preview.get("diff") or ""), "#a1a1aa"), width=self._width()))
+            self._invalidate()
+            if not valid:
+                return
+            if self._ask_confirm(f"Ghi {len(valid)} tệp vào {self.cwd}?"):
+                results = patch_mod.apply_blocks(blocks, self.cwd, auto=True)
+                written = [str(r.get("path")) for r in results if r.get("status") == "written"]
+                self._info("Đã ghi: " + (", ".join(written) or "(không có tệp nào)"))
+            else:
+                self._info("Đã huỷ ghi tệp.")
+            self._invalidate()
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _undo_last_write(self) -> None:
+        def work() -> None:
+            from aiplus import patch as patch_mod
+
+            backups = patch_mod.list_backups()
+            if not backups:
+                self._info("Chưa có lần ghi tệp nào để hoàn tác.")
+                return
+            latest = backups[0]
+            names = ", ".join(str(f.get("path")) for f in latest["files"])
+            if self._ask_confirm(f"Khôi phục lần ghi {latest['stamp']} ({names})?"):
+                restored = patch_mod.restore_last(self.cwd)
+                self._info("Đã khôi phục: " + ", ".join(restored) if restored
+                           else "Không khôi phục được tệp nào.")
+            else:
+                self._info("Đã huỷ.")
+            self._invalidate()
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _set_ai_mode(self, mode: str) -> None:
+        mode = str(mode or "").strip().lower()
+        if mode not in {"fast", "thinking"}:
+            self._info("Chỉ nhận: fast hoặc thinking")
+            return
+        try:
+            self._request("/config", {"ai_mode": mode})
+        except ServiceError as exc:
+            self._info(f"Service báo lỗi: {exc}")
+            return
+        self.ai_mode = mode
+        self.cfg["ai_mode"] = mode
+        try:
+            from aiplus import config as config_mod
+
+            config_mod.set_value("ai_mode", mode)
+        except Exception:  # noqa: BLE001 - không lưu được cấu hình thì vẫn dùng trong phiên
+            pass
+        self._info(f"Chế độ AI: {mode.title()} "
+                   + ("(prompt suy luận đầy đủ)" if mode == "thinking" else "(trả lời nhanh)"))
+
     # -- lệnh slash ------------------------------------------------------- #
     def _info(self, text: str) -> None:
         self._add("info", ui.dim(text))
@@ -959,6 +1161,41 @@ class AIPlusTUI:
                 return
             self.mode = arg
             self._info(f"Đã đổi chế độ: {arg}")
+            return
+        if cmd in {"fast", "thinking"}:
+            self._set_ai_mode(cmd)
+            return
+        if cmd == "aimode":
+            if arg in {"fast", "thinking"}:
+                self._set_ai_mode(arg)
+            elif arg:
+                self._info("Chỉ nhận: /aimode fast hoặc /aimode thinking")
+            else:
+                self._info(f"Chế độ AI hiện tại: {self.ai_mode}. Chuyển: /aimode fast|thinking "
+                           "(hoặc ctrl+x a)")
+            return
+        if cmd == "run":
+            self._run_shell(arg)
+            return
+        if cmd == "agent":
+            self._start_agent(arg)
+            return
+        if cmd == "apply":
+            self._apply_last_reply()
+            return
+        if cmd == "undo":
+            self._undo_last_write()
+            return
+        if cmd == "grep":
+            if not arg:
+                self._info("Cách dùng: /grep <mẫu regex>")
+                return
+            from aiplus import tools
+
+            try:
+                self._add("info", tools.grep(arg, cwd=self.cwd))
+            except Exception as exc:  # noqa: BLE001
+                self._info(f"Lỗi: {exc}")
             return
         if cmd == "model":
             if not arg:
@@ -1111,7 +1348,7 @@ def run_tui(cfg: dict[str, Any], host: str = DEFAULT_HOST, port: int = DEFAULT_P
     # Đồng bộ cờ dòng lệnh (--model, --temp...) và thư mục làm việc sang service,
     # vì service nền tự đọc cấu hình từ đĩa chứ không thấy tham số của tiến trình này.
     overrides = {key: cfg.get(key) for key in
-                 ("model", "temperature", "top_p", "repetition_penalty", "show_stats")}
+                 ("model", "temperature", "top_p", "repetition_penalty", "show_stats", "ai_mode")}
     overrides["cwd"] = str(gui.cwd)
     overrides["mode"] = gui.mode
     try:

@@ -11,7 +11,7 @@ from aiplus import config as config_mod
 from aiplus import patch as patch_mod, ui
 from aiplus.backend import BackendError, AIPlusBackend
 from aiplus.context import ContextBuilder, is_simple_question
-from aiplus.prompts import prompt_for, system_prompt as default_system_prompt
+from aiplus.mode_prompts import ai_mode_prompt
 
 
 def run_once(
@@ -52,11 +52,14 @@ def run_once(
         built = text  # câu thường: gửi nguyên văn, không gói khung lập trình
     else:
         built = builder.build_text(text, history=[], files=bundle.files)
-    extra = system_prompt if system_prompt is not None else str(cfg.get("system_prompt") or "")
-    if system_prompt is None and config_mod.is_stale_default_prompt(extra):
-        extra = default_system_prompt(str(cfg.get("language") or "vi"))
-    if system_prompt is None and not bundle.files and is_simple_question(text):
-        extra = prompt_for(text, str(cfg.get("language") or "vi"))
+    if system_prompt is not None:
+        extra = system_prompt
+    else:
+        extra = ai_mode_prompt(cfg.get("ai_mode"))
+        custom = str(cfg.get("system_prompt") or "").strip()
+        if custom and custom != config_mod.DEFAULTS["system_prompt"] \
+                and not config_mod.is_stale_default_prompt(custom):
+            extra = f"{extra}\n\n{custom}"
     if extra_instruction:
         extra = (extra + "\n\n" + extra_instruction).strip()
 

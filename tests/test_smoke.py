@@ -1,4 +1,6 @@
 """Test offline cho AIPlus CLI - khong goi mang, khong can HF token."""
+import pytest
+
 import aiplus
 from aiplus import config as config_mod
 from aiplus.backend import AIPlusBackend
@@ -112,6 +114,25 @@ def test_prompt_ngan_cho_cau_thuong_va_day_du_cho_viec_code():
     assert prompt_for("1+1=?") == SHORT_PROMPT
     full = prompt_for("Viết hàm debounce bằng TypeScript")
     assert full == system_prompt("vi") and len(full) > len(SHORT_PROMPT)
+
+
+def test_ai_mode_mac_dinh_va_validate(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIPLUS_HOME", str(tmp_path / "home"))
+    assert config_mod.load()["ai_mode"] == "fast"
+    assert config_mod.validate("ai_mode", "THINKING") == "thinking"
+    with pytest.raises(config_mod.ConfigError):
+        config_mod.validate("ai_mode", "lung-tung")
+
+
+def test_ai_mode_prompt_chon_dung():
+    from aiplus.mode_prompts import FAST_PROMPT, THINKING_PROMPT, ai_mode_prompt
+
+    assert ai_mode_prompt("fast") == FAST_PROMPT
+    assert ai_mode_prompt("thinking") == THINKING_PROMPT
+    assert ai_mode_prompt(None) == FAST_PROMPT
+    assert len(THINKING_PROMPT) > len(FAST_PROMPT)
+    assert "DANH TÍNH VÀ VAI TRÒ CỐT LÕI" in THINKING_PROMPT
+    assert "Bạn là CodeGo" in FAST_PROMPT
 
 
 def test_cau_thuong_khong_bi_ep_viet_code():

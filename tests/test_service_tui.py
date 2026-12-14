@@ -99,6 +99,50 @@ def test_phien_duoc_luu_va_mo_lai(service, tmp_path):
     assert [m["role"] for m in msgs] == ["user", "assistant"]
 
 
+def test_service_dung_prompt_thinking(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIPLUS_HOME", str(tmp_path / "home"))
+    from aiplus.mode_prompts import THINKING_PROMPT
+    from aiplus.server import ServiceState
+
+    class FakeBackend:
+        def __init__(self):
+            self.calls = []
+
+        def chat(self, text, **kwargs):
+            self.calls.append((text, kwargs))
+            return "ok"
+
+    state = ServiceState(config_mod.load(), cwd=tmp_path, backend=FakeBackend())
+    state.ai_mode = "thinking"
+    state.chat("xin chào")
+    assert state.backend.calls[-1][1]["extra"] == THINKING_PROMPT
+
+
+def test_tui_xac_nhan_y_n(tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setenv("AIPLUS_HOME", str(tmp_path / "home"))
+    from aiplus.tui import AIPlusTUI
+
+    gui = AIPlusTUI(config_mod.load())
+    event = threading.Event()
+    slot = {"event": event, "answer": False}
+    gui._pending_confirm = slot
+    assert gui._resolve_pending_confirm("y") is True
+    assert event.is_set() and slot["answer"] is True and gui._pending_confirm is None
+
+
+def test_tui_doi_ai_mode_fast_thinking(service):
+    from aiplus.tui import AIPlusTUI
+
+    base, state = service
+    host, port = base.replace("http://", "").split(":")
+    gui = AIPlusTUI(config_mod.load(), host=host, port=int(port), service={"ok": True})
+    gui._set_ai_mode("thinking")
+    assert gui.ai_mode == "thinking" and state.ai_mode == "thinking"
+    assert config_mod.load()["ai_mode"] == "thinking"  # lưu lại cho lần chạy sau
+
+
 def test_models_qua_service(service):
     base, _state = service
     data = _get(base, "/models")

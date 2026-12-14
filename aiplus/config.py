@@ -63,6 +63,7 @@ DEFAULTS: dict[str, Any] = {
     "version": 2,
     "space": "lamgamepro1/CodeGo",
     "model": "CDG-1.5",
+    "ai_mode": "fast",
     "extra_instruction": "",
     "system_prompt": DEFAULT_SYSTEM_PROMPT,
     "temperature": 0.7,
@@ -115,6 +116,7 @@ NUMERIC_RULES: dict[str, tuple[str, float, float]] = {
 ENV_KEYS = {
     "AIPLUS_SPACE": "space",
     "AIPLUS_MODEL": "model",
+    "AIPLUS_AI_MODE": "ai_mode",
     "AIPLUS_TEMPERATURE": "temperature",
     "AIPLUS_TOP_P": "top_p",
     "AIPLUS_REP": "repetition_penalty",
@@ -164,6 +166,11 @@ def _coerce(key: str, value: Any) -> Any:
         text = str(value).strip().lower()
         if text not in {"vi", "en"}:
             raise ConfigError("'language' chỉ nhận 'vi' hoặc 'en'.")
+        return text
+    if key == "ai_mode":
+        text = str(value).strip().lower()
+        if text not in {"fast", "thinking"}:
+            raise ConfigError("'ai_mode' chỉ nhận 'fast' hoặc 'thinking'.")
         return text
     return value if isinstance(value, str) else str(value)
 

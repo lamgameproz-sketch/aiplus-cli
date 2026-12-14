@@ -47,6 +47,7 @@ class ServiceState:
         self.cfg = dict(cfg)
         self.cwd = Path(cwd or Path.cwd()).resolve()
         self.backend = backend if backend is not None else AIPlusBackend(cfg=self.cfg)
+        self.ai_mode = str(self.cfg.get("ai_mode") or "fast")
         self.lock = threading.Lock()
         self.messages: list[dict[str, str]] = []
         self.mode = "build"
@@ -62,6 +63,7 @@ class ServiceState:
                 "space": self.cfg.get("space"),
                 "model": self.cfg.get("model"),
                 "mode": self.mode,
+                "ai_mode": self.ai_mode,
                 "cwd": str(self.cwd),
                 "messages": len(self.messages),
                 "started_at": self.started_at,
@@ -71,14 +73,13 @@ class ServiceState:
 
     def chat(self, message: str, files: Any = None) -> str:
         from aiplus.context import is_simple_question
-        from aiplus.prompts import prompt_for, system_prompt as default_system_prompt
+        from aiplus.mode_prompts import ai_mode_prompt
 
         text = str(message or "").strip()
         if not text:
             return ""
         # Chỉ giữ tệp còn tồn tại; gửi kèm để Space xử lý ảnh/PDF/mã nguồn.
         file_list = [str(f) for f in (files or []) if str(f) and Path(str(f)).expanduser().exists()]
-        language = str(self.cfg.get("language") or "vi")
         with self.lock:
             self.messages.append({"role": "user", "content": text})
             history = list(self.messages)
@@ -89,11 +90,8 @@ class ServiceState:
             from aiplus.context import ContextBuilder
 
             built = ContextBuilder(self.cfg, cwd=self.cwd).build_text(text, history=history[:-1], files=[])
-        if simple:
-            # Câu chào/toán/hỏi thường: prompt ngắn để model không nhại lại vai trò.
-            system = prompt_for(text, language)
-        else:
-            system = str(self.cfg.get("system_prompt") or default_system_prompt(language))
+        # 2 chế độ AI: Fast (prompt ngắn) hoặc Thinking (prompt đầy đủ người dùng đã chọn).
+        system = ai_mode_prompt(self.ai_mode)
         try:
             from aiplus.chat import MODE_INSTRUCTIONS
 
@@ -224,6 +222,13 @@ def make_handler(state: ServiceState, shutdown_event: threading.Event | None = N
                                 state.mode = str(value)
                             else:
                                 errors.append("mode chỉ nhận build|plan|ask")
+                        elif key == "ai_mode":
+                            text = str(value).strip().lower()
+                            if text in {"fast", "thinking"}:
+                                state.ai_mode = text
+                                state.cfg["ai_mode"] = text
+                            else:
+                                errors.append("ai_mode chỉ nhận fast|thinking")
                         elif key == "cwd":
                             target = Path(str(value)).expanduser()
                             if target.is_dir():

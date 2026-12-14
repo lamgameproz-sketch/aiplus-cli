@@ -15,7 +15,7 @@ from typing import Any, Callable
 from aiplus import __version__, config as config_mod, patch as patch_mod, tools as tools_mod, ui
 from aiplus.backend import BackendError, AIPlusBackend
 from aiplus.context import ContextBuilder, is_simple_question
-from aiplus.prompts import SUMMARY_PROMPT, prompt_for, system_prompt as default_system_prompt
+from aiplus.prompts import SUMMARY_PROMPT, system_prompt as default_system_prompt
 from aiplus.session import Session, SessionStore, export_markdown
 from aiplus.util import estimate_tokens, home, human_bytes, safe_rel
 
@@ -35,6 +35,8 @@ SLASH_COMMANDS: dict[str, str] = {
     "system [text|reset]": "Xem/đặt system prompt",
     "extra [text|reset]": "Xem/đặt 'yêu cầu bổ sung' (tham số 3 của /chat)",
     "mode build|plan|ask": "Đổi chế độ: build=sửa được, plan=chỉ lập kế hoạch, ask=hỏi đáp thuần",
+    "fast": "Chế độ AI Fast: trả lời nhanh, prompt ngắn",
+    "thinking": "Chế độ AI Thinking: suy luận kỹ, prompt đầy đủ",
     "add <đường dẫn>...": "Thêm tệp/thư mục vào ngữ cảnh",
     "drop <đường dẫn>|all": "Bỏ tệp khỏi ngữ cảnh",
     "files": "Danh sách tệp đang đính kèm",
@@ -123,13 +125,18 @@ class ChatREPL:
     def _builder(self) -> ContextBuilder:
         return ContextBuilder(self.cfg, cwd=self.cwd)
 
-    def _extra(self, mode: str | None = None) -> str:
+    def _extra(self, mode: str | None = None, text: str = "") -> str:
+        from aiplus.mode_prompts import ai_mode_prompt
+
         mode = mode or self.mode
-        system = str(self.cfg.get("system_prompt") or default_system_prompt(str(self.cfg.get("language") or "vi")))
-        if config_mod.is_stale_default_prompt(system):
-            # Phiên cũ lưu prompt mặc định v1 (ép viết code mọi câu) -> tự thay bằng prompt mới.
-            system = default_system_prompt(str(self.cfg.get("language") or "vi"))
-        parts = [system]
+        # 2 chế độ AI: Fast (prompt ngắn) hoặc Thinking (prompt đầy đủ).
+        system = ai_mode_prompt(self.cfg.get("ai_mode"))
+        custom = str(self.cfg.get("system_prompt") or "").strip()
+        if custom and custom != config_mod.DEFAULTS["system_prompt"] \
+                and not config_mod.is_stale_default_prompt(custom):
+            parts = [system, custom]
+        else:
+            parts = [system]
         if str(self.cfg.get("extra_instruction") or "").strip():
             parts.append(f"YÊU CẦU BỔ SUNG CỦA NGƯỜI DÙNG:\n{self.cfg['extra_instruction']}")
         if MODE_INSTRUCTIONS.get(mode):
@@ -156,8 +163,7 @@ class ChatREPL:
             return None
         built, files, _skipped = self._build_request_text(text)
         model = str(self.cfg.get("model") or "")
-        extra = prompt_for(text, str(self.cfg.get("language") or "vi")) if not files and \
-            is_simple_question(text) else self._extra()
+        extra = self._extra(text=text)
         with ui.Spinner(f"Đang gửi tới Space lamgamepro1/CodeGo ({model}) — lần đầu Space ngủ có thể chờ 1–2 phút"):
             reply = self.backend.chat(
                 built,
@@ -378,6 +384,15 @@ class ChatREPL:
                 return False
             self.mode = args[0]
             print(ui.ok(f"Đã chuyển chế độ → {self.mode.upper()}"))
+            return False
+        if cmd in {"fast", "thinking"}:
+            self.cfg["ai_mode"] = cmd
+            try:
+                config_mod.set_value("ai_mode", cmd)
+            except Exception:  # noqa: BLE001 - không lưu được thì vẫn dùng trong phiên
+                pass
+            print(ui.ok(f"Chế độ AI → {cmd.upper()} "
+                        + ("(prompt suy luận đầy đủ)" if cmd == "thinking" else "(trả lời nhanh)")))
             return False
 
         # --- ngữ cảnh tệp ---

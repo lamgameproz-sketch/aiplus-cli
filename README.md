@@ -127,9 +127,18 @@ Chạy `aiplus` trong terminal thật sẽ:
 được làm nổi bật, dấu `+` là cuộc mới. Mọi hội thoại tự lưu vào `~/.aiplus/sessions/*.json` sau mỗi
 tin nhắn; lần sau mở `aiplus` sẽ tự mở lại hội thoại gần nhất.
 
+**2 chế độ AI:** `Fast` (prompt ngắn, trả lời nhanh) và `Thinking` (prompt suy luận đầy đủ do người
+dùng chọn). Đổi bằng `/fast`, `/thinking`, `/aimode fast|thinking` hoặc `Ctrl+X A`; lưu vào
+`ai_mode` trong `~/.aiplus/config.json`.
+
+**AI làm việc trên máy như OpenCode:** `/run <lệnh>` (hoặc gõ `!lệnh`) chạy shell thật; `/agent
+<mục tiêu>` cho AI tự đọc/sửa tệp và chạy lệnh, mỗi thao tác ghi tệp/chạy lệnh đều hỏi `y/n`;
+`/apply` duyệt diff rồi ghi các file AI vừa sinh; `/undo` khôi phục lần ghi gần nhất; `/grep`
+tìm trong mã nguồn.
+
 Phím tắt: `Enter` gửi · `Alt+Enter` xuống dòng · `Esc` huỷ lượt đang hiện · `Ctrl+L` xoá màn hình ·
 `Ctrl+Y` copy câu trả lời gần nhất · `Ctrl+P` bảng lệnh · `Ctrl+X N` hội thoại mới · `Ctrl+X L`
-chuyển hội thoại · `Ctrl+X M` đổi model · `PageUp/PageDown` cuộn hội thoại ·
+chuyển hội thoại · `Ctrl+X M` đổi model · `Ctrl+X A` đổi Fast/Thinking · `PageUp/PageDown` cuộn hội thoại ·
 `Ctrl+C` xoá dòng đang gõ (2 lần khi trống để thoát) · `Ctrl+D` thoát.
 
 Lệnh trong giao diện: `/help /exit /clear /new /switch /rename /delete /save /model /models
