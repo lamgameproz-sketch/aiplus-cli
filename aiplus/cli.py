@@ -25,7 +25,8 @@ from aiplus.completion import get_completion
 from aiplus.session import SessionStore, export_markdown, new_session
 from aiplus.util import eprint, home, pretty_time, safe_rel, setup_console
 
-SUBCOMMANDS = {"chat", "run", "agent", "models", "auth", "config", "session", "doctor", "completion", "undo"}
+SUBCOMMANDS = {"chat", "tui", "serve", "run", "agent", "models", "auth", "config", "session",
+               "doctor", "completion", "undo"}
 
 
 # --------------------------------------------------------------------------- #
@@ -34,8 +35,10 @@ SUBCOMMANDS = {"chat", "run", "agent", "models", "auth", "config", "session", "d
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="aiplus",
-        description="AIPlus CLI — trợ lý lập trình AI trong terminal (backend: HF Space lamgamepro1/CodeGo).",
-        epilog="Ví dụ: aiplus \"Viết hàm debounce bằng TypeScript\" · aiplus agent \"thêm trang đăng nhập\" · aiplus doctor",
+        description=("AIPlus CLI — trợ lý lập trình AI trong terminal, giao diện fullscreen kiểu OpenCode "
+                     "(backend: HF Space lamgamepro1/CodeGo)."),
+        epilog=("Ví dụ: aiplus (mở giao diện) · aiplus \"Viết hàm debounce bằng TypeScript\" · "
+                "aiplus agent \"thêm trang đăng nhập\" · aiplus doctor"),
     )
     p.add_argument("--version", action="version", version=f"aiplus {__version__}")
     p.add_argument("--lang", choices=["vi", "en"], default=None, help="Ngôn ngữ giao diện (mặc định: cấu hình/vi)")
@@ -43,7 +46,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--verbose", action="store_true", help="In thêm thông tin chẩn đoán khi lỗi")
     sub = p.add_subparsers(dest="command")
 
-    pc = sub.add_parser("chat", help="Chat tương tác (mặc định khi không có lệnh)")
+    pc = sub.add_parser("chat", help="Mở giao diện chat (mặc định khi không có lệnh)")
+    pc.add_argument("--plain", action="store_true",
+                    help="Dùng chat dòng lệnh cũ thay vì giao diện fullscreen (hoặc đặt AIPLUS_PLAIN=1)")
+    pc.add_argument("--host", default="127.0.0.1", help="Địa chỉ background service (mặc định 127.0.0.1)")
+    pc.add_argument("--port", type=int, default=4096, help="Cổng background service (mặc định 4096)")
     pc.add_argument("--model", help="Tên model (mặc định: cấu hình, hiện tại CDG-1.5)")
     pc.add_argument("--session", help="Tên phiên muốn mở/tạo")
     pc.add_argument("--system", help="System prompt cho phiên này")
@@ -54,6 +61,15 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("--rep", dest="rep", type=float, help="Repeat penalty 0.5–2 (mặc định 1.1)")
     pc.add_argument("--no-stream", action="store_true", help="Tắt hiệu ứng chảy chữ")
     pc.add_argument("--lang", choices=["vi", "en"], default=None)
+
+    pt = sub.add_parser("tui", help="Mở giao diện fullscreen kiểu OpenCode (khởi động background service nếu cần)")
+    pt.add_argument("--host", default="127.0.0.1")
+    pt.add_argument("--port", type=int, default=4096)
+
+    psv = sub.add_parser("serve", help="Chạy background service (HTTP nội bộ cho giao diện TUI)")
+    psv.add_argument("--host", default="127.0.0.1", help="Địa chỉ lắng nghe (mặc định 127.0.0.1)")
+    psv.add_argument("--port", type=int, default=4096, help="Cổng (mặc định 4096)")
+    psv.add_argument("--stop", action="store_true", help="Tắt service đang chạy ở cổng này")
 
     pr = sub.add_parser("run", help="Hỏi 1 câu rồi thoát (dùng trong script/CI)")
     pr.add_argument("prompt", nargs="*", help="Yêu cầu gửi cho AI")
@@ -434,9 +450,64 @@ def cmd_undo(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
     return 0
 
 
+def _should_use_tui(args: argparse.Namespace) -> bool:
+    """Giao diện fullscreen chỉ dùng khi có terminal thật và không có cờ cần chat cũ."""
+    if getattr(args, "plain", False) or os.environ.get("AIPLUS_PLAIN"):
+        return False
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    if getattr(args, "session", None) or getattr(args, "add", []) or getattr(args, "system", None) \
+            or getattr(args, "extra", None):
+        return False
+    return importlib.util.find_spec("prompt_toolkit") is not None and importlib.util.find_spec("rich") is not None
+
+
+def cmd_tui(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
+    from aiplus.tui import run_tui
+
+    return run_tui(cfg, host=args.host, port=args.port)
+
+
+def cmd_serve(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
+    from aiplus.server import serve_forever, service_info
+
+    if args.stop:
+        info = service_info(args.host, args.port)
+        if not info:
+            print(ui.warn(f"Không có AIPlus service nào đang chạy ở {args.host}:{args.port}."))
+            return 1
+        import urllib.request
+
+        req = urllib.request.Request(
+            f"http://{args.host}:{args.port}/shutdown", data=b"{}", method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5):
+                pass
+        except Exception as exc:  # noqa: BLE001 - service có thể đã tắt ngay sau khi trả lời
+            print(ui.dim(f"(service đóng kết nối khi tắt: {type(exc).__name__})"))
+        print(ui.ok(f"Đã yêu cầu tắt service ở {args.host}:{args.port}."))
+        return 0
+    return serve_forever(cfg, host=args.host, port=args.port)
+
+
 def cmd_chat(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
     from aiplus.chat import ChatREPL
     from aiplus.context import ContextBuilder
+
+    if _should_use_tui(args):
+        from aiplus.server import ensure_service
+        from aiplus.tui import run_tui
+
+        host, port = args.host, args.port
+        service = ensure_service(cfg, host=host, port=port)
+        if service.get("ok", True):
+            return run_tui(cfg, host=host, port=port, cwd=Path.cwd(), service=service)
+        if service.get("error"):
+            print(ui.err(str(service["error"])))
+            print(ui.dim("Chuyển sang chat dòng lệnh cũ…"))
+        # service lỗi -> rơi xuống chat dòng lệnh cũ bên dưới
 
     store = SessionStore()
     session = None
@@ -542,6 +613,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if command == "chat":
             return cmd_chat(args, cfg)
+        if command == "tui":
+            return cmd_tui(args, cfg)
+        if command == "serve":
+            return cmd_serve(args, cfg)
         if command == "run":
             return cmd_run(args, cfg)
         if command == "agent":

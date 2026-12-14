@@ -1,0 +1,95 @@
+"""Test background service (HTTP thật trên cổng ngẫu nhiên) và các helper của TUI."""
+import json
+import threading
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from aiplus import config as config_mod
+from aiplus.server import ServiceState, make_handler
+from aiplus.tui import markdown_to_ansi, rich_to_ansi, split_chunks, trim_lines
+
+
+@pytest.fixture()
+def service(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIPLUS_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AIPLUS_MOCK", "1")
+    state = ServiceState(config_mod.load(), cwd=tmp_path)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
+    httpd.daemon_threads = True
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        yield base, state
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def _get(base, path):
+    with urllib.request.urlopen(base + path, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _post(base, path, payload):
+    req = urllib.request.Request(
+        base + path, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def test_health_va_session(service):
+    base, _state = service
+    data = _get(base, "/health")
+    assert data["ok"] is True and data["service"] == "aiplus"
+    assert data["model"] == "CDG-1.5"
+    assert _get(base, "/session")["messages"] == 0
+
+
+def test_chat_qua_service_roi_clear(service):
+    base, _state = service
+    data = _post(base, "/chat", {"message": "xin chào"})
+    assert data["ok"] is True and "AIPLUS_MOCK" in data["reply"]
+    assert _get(base, "/session")["messages"] == 2
+    assert _post(base, "/session/clear", {})["ok"] is True
+    assert _get(base, "/session")["messages"] == 0
+
+
+def test_models_qua_service(service):
+    base, _state = service
+    data = _get(base, "/models")
+    assert data["ok"] is True and data["models"] == ["CDG-1.5"]
+
+
+def test_config_doi_mode_va_validate(service):
+    base, state = service
+    data = _post(base, "/config", {"mode": "plan"})
+    assert data["ok"] is True and state.mode == "plan"
+    bad = _post(base, "/config", {"mode": "lung-tung"})
+    assert bad["ok"] is False and bad["errors"]
+    invalid = _post(base, "/config", {"temperature": "abc"})
+    assert invalid["ok"] is False
+
+
+def test_tui_helpers_render_ansi():
+    ansi = rich_to_ansi("AIPlus", width=60)
+    assert "AIPlus" in ansi
+    md = markdown_to_ansi("```python\nprint('hi')\n```", width=60)
+    assert "print" in md
+    chunks = split_chunks("Xin chào  AIPlus!\nDòng 2")
+    assert "".join(chunks) == "Xin chào  AIPlus!\nDòng 2"
+    long_text = "\n".join(f"dòng {i}" for i in range(10))
+    assert trim_lines(long_text, max_lines=3).splitlines() == ["dòng 7", "dòng 8", "dòng 9"]
+
+
+def test_should_use_tui_false_khi_khong_co_tty(monkeypatch):
+    from aiplus.cli import _should_use_tui, build_parser
+
+    args = build_parser().parse_args([])
+    monkeypatch.delenv("AIPLUS_PLAIN", raising=False)
+    # Trong pytest stdin/stdout không phải TTY -> luôn dùng chat dòng lệnh cũ.
+    assert _should_use_tui(args) is False

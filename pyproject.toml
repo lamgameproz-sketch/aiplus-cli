@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aiplus-cli"
-version = "1.0.4"
+version = "2.0.0"
 description = "AIPlus CLI - trợ lý lập trình AI trong terminal (giống OpenCode CLI), dùng AI tiếng Việt qua Hugging Face Space lamgamepro1/CodeGo"
 readme = "README.md"
 requires-python = ">=3.10"

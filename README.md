@@ -102,7 +102,7 @@ Hoặc đặt qua biến môi trường (PowerShell: `$env:AIPLUS_HF_TOKEN = "hf
 Rồi chạy:
 
 ```powershell
-aiplus                             # mở chat tương tác trong terminal
+aiplus                             # mở giao diện fullscreen (TUI) + background service
 aiplus "Viết hàm debounce bằng TypeScript"
 aiplus run "Viết hàm debounce bằng TypeScript" --json
 aiplus agent "thêm trang đăng nhập vào dự án này"
@@ -111,11 +111,43 @@ aiplus doctor                      # chẩn đoán môi trường + kết nối
 aiplus doctor --offline            # chỉ kiểm tra máy, không gọi mạng
 ```
 
+## Giao diện fullscreen + background service (kiểu OpenCode)
+
+Chạy `aiplus` trong terminal thật sẽ:
+
+1. Tự khởi động **background service** nội bộ (HTTP tại `127.0.0.1:4096`) nếu chưa có
+   — giống server nền của OpenCode. Service là nơi duy nhất giữ kết nối AI, lịch sử hội
+   thoại và cấu hình đang dùng.
+2. Mở **giao diện fullscreen**: khung hội thoại cuộn được (Markdown + highlight cú pháp),
+   thanh trạng thái (mode · model · thư mục · service · số tin · giờ), ô nhập có gợi ý lệnh
+   `/` và lịch sử mũi tên lên/xuống.
+3. Câu trả lời hiện dần từng đoạn như streaming, có spinner trong lúc chờ Space.
+
+Phím tắt: `Enter` gửi · `Alt+Enter` xuống dòng · `Esc` huỷ lượt đang hiện · `Ctrl+L` xoá màn hình ·
+`Ctrl+C` xoá dòng đang gõ (2 lần khi trống để thoát) · `Ctrl+D` thoát · cuộn chuột trong khung chat.
+
+Lệnh trong giao diện: `/help /exit /clear /new /model /models /mode build|plan|ask /stats /service
+/theme /cd /pwd /ls /open /export /sessions /doctor /version`.
+
+Quản lý service trực tiếp:
+
+```powershell
+aiplus serve               # chạy service foreground (Ctrl+C để tắt)
+aiplus serve --port 4097   # đổi cổng
+aiplus serve --stop        # tắt service đang chạy
+aiplus tui                 # chỉ mở giao diện (tự bật service nếu cần)
+aiplus chat --plain        # dùng chat dòng lệnh cũ (hoặc đặt AIPLUS_PLAIN=1)
+```
+
+Service ghi log tại `~/.aiplus/logs/service.log`. Khi không có terminal thật (pipe, CI) hoặc
+thiếu `rich`/`prompt_toolkit`, `aiplus` tự quay về chat dòng lệnh cũ.
+
 ## Lệnh chính
 
 | Lệnh | Tác dụng |
 |---|---|
-| `aiplus` / `aiplus chat` | Chat tương tác full màn hình terminal (mặc định) |
+| `aiplus` / `aiplus chat` | Mở giao diện fullscreen + background service (mặc định) |
+| `aiplus tui` / `aiplus serve` | Chỉ mở giao diện / chỉ chạy background service (`--port`, `--stop`) |
 | `aiplus "<câu hỏi>"` / `aiplus run "<câu hỏi>"` | Hỏi 1 câu rồi thoát — thêm `--json` cho script/CI, `--file <tệp>` để đính kèm |
 | `aiplus agent "<mục tiêu>"` | Agent tự chủ nhiều bước bằng công cụ thật (`--steps`, `--dry-run`, `--yes`) |
 | `aiplus models` | Liệt kê model từ Space qua `/list_models` (`--refresh`, `--json`) |

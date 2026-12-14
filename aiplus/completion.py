@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-SUBCOMMANDS = ["chat", "run", "agent", "models", "auth", "config", "session", "doctor", "completion", "undo"]
+SUBCOMMANDS = ["chat", "tui", "serve", "run", "agent", "models", "auth", "config", "session",
+               "doctor", "completion", "undo"]
 SLASH = ["/help", "/exit", "/new", "/save", "/load", "/sessions", "/clear", "/model", "/models",
          "/add", "/drop", "/files", "/context", "/ls", "/cat", "/grep", "/shell", "/diff",
          "/apply", "/undo", "/init", "/review", "/compact", "/stats", "/retry", "/export"]
@@ -60,7 +61,7 @@ def _powershell() -> str:
     return """# Bổ sung cho PowerShell — thêm vào $PROFILE của bạn.
 Register-ArgumentCompleter -CommandName aiplus -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    $subcommands = @("chat","run","agent","models","auth","config","session","doctor","completion","undo","--help","--version")
+    $subcommands = @("chat","tui","serve","run","agent","models","auth","config","session","doctor","completion","undo","--help","--version")
     $elements = $commandAst.CommandElements
     # Sau `config` / `session` thì gợi ý hành động con.
     if ($elements.Count -ge 3 -and $elements[1].Value -eq "config") {
